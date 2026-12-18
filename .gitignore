@@ -43,6 +43,12 @@ Thumbs.db
 agent-transcripts/
 *.agent.jsonl
 
+# Local planning / course materials — keep untracked
+CONTEXT.md
+PLAN (1).md
+Introduction to Agentic AI Systems Using LangGraph (1).pdf
+*.pdf
+
 # Docker / local data
 pgdata/
 ollama/
