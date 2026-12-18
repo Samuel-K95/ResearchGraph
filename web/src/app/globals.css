@@ -310,6 +310,17 @@ main {
   font-size: 1rem;
 }
 
+.narrative p {
+  margin: 0 0 0.85rem;
+  line-height: 1.55;
+  font-size: 1.05rem;
+  max-width: 42rem;
+}
+
+.narrative p:last-child {
+  margin-bottom: 0;
+}
+
 .block h4 {
   margin: 0.75rem 0 0.35rem;
   text-transform: capitalize;

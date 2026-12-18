@@ -15,6 +15,7 @@ export type Run = {
   planner: string;
   status: string;
   report: {
+    answer?: string;
     findings?: string[];
     evidence?: Array<Record<string, unknown>>;
     unresolved?: string[];

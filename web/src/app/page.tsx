@@ -229,9 +229,18 @@ export default function HomePage() {
               {run.question}
             </p>
 
+            {run.report.answer ? (
+              <div className="block narrative">
+                <h3>Research answer</h3>
+                {run.report.answer.split("\n\n").map((para) => (
+                  <p key={para.slice(0, 48)}>{para}</p>
+                ))}
+              </div>
+            ) : null}
+
             {rows.length > 0 ? (
               <div className="block">
-                <h3>What the sources say</h3>
+                <h3>Source comparison</h3>
                 <div className="table-wrap">
                   <table>
                     <thead>

@@ -47,6 +47,10 @@ def main() -> None:
         print(json.dumps(report, indent=2))
     else:
         print(f"status: {report.get('status')}")
+        if report.get("answer"):
+            print("answer:")
+            print(report["answer"])
+            print()
         print("findings:")
         for f in report.get("findings", []):
             print(f"  - {f}")

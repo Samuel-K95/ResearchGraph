@@ -8,6 +8,7 @@ from typing import Annotated, Any, Callable, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from research_agent.corpus import ALIASES
+from research_agent.summarize import build_answer
 from research_agent.tools import default_tools
 
 MAX_RETRIES = 2
@@ -208,8 +209,11 @@ def synthesize(state: AgentState) -> dict:
     else:
         status = "complete"
 
+    question = state.get("question", "")
+    answer = build_answer(question, evidence, unresolved, status)
     report = {
-        "question": state.get("question", ""),
+        "question": question,
+        "answer": answer,
         "findings": findings,
         "evidence": evidence,
         "unresolved": unresolved,

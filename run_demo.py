@@ -32,7 +32,10 @@ def main() -> None:
     report = state.get("report", {})
     print("\nReport:")
     print(f"  status: {report.get('status')}")
-    print("  findings:")
+    if report.get("answer"):
+        print("\nAnswer:")
+        print(report["answer"])
+    print("\n  findings:")
     for f in report.get("findings", []):
         print(f"    - {f}")
     print("  unresolved:")
