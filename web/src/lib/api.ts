@@ -9,6 +9,18 @@ export type Health = {
   };
 };
 
+export type EvidenceRow = {
+  kind?: string;
+  doc?: string;
+  topic?: string;
+  metric?: string;
+  value?: number;
+  source?: string;
+  title?: string;
+  url?: string;
+  snippet?: string;
+};
+
 export type Run = {
   id: string;
   question: string;
@@ -17,7 +29,7 @@ export type Run = {
   report: {
     answer?: string;
     findings?: string[];
-    evidence?: Array<Record<string, unknown>>;
+    evidence?: EvidenceRow[];
     unresolved?: string[];
     status?: string;
   } | null;

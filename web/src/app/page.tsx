@@ -320,12 +320,15 @@ export default function HomePage() {
                   {(report?.evidence || [])
                     .filter((e) => e.kind === "web")
                     .map((e) => (
-                      <li key={`${e.doc}-${e.url}`}>
-                        <strong>{e.title || "Web result"}</strong>
+                      <li key={`${e.doc ?? ""}-${e.url ?? ""}`}>
+                        <strong>{e.title ?? "Web result"}</strong>
                         {e.url ? (
                           <span className="muted">
                             {" "}
-                            — <a href={String(e.url)} target="_blank" rel="noreferrer">{e.url}</a>
+                            —{" "}
+                            <a href={e.url} target="_blank" rel="noreferrer">
+                              {e.url}
+                            </a>
                           </span>
                         ) : null}
                         {e.snippet ? <div className="muted">{e.snippet}</div> : null}
