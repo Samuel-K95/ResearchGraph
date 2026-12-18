@@ -148,11 +148,14 @@ def _format_web_section(web: list[dict[str, Any]]) -> str:
             url = (e.get("url") or "").strip()
             if snippet:
                 snippet_clean = snippet[0].lower() + snippet[1:] if len(snippet) > 1 else snippet.lower()
-                sentence = fFrom "{title}", {snippet_clean}'
+                sentence = f'From "{title}", {snippet_clean}'
             else:
-                sentence = f'"{title}" was retrieved as related background.'
-            # fix accidental f-string typo below
-            sentences.append(sentence if False else "")  # placeholder
+                sentence = f'"{title}" was retrieved as related background'
+            if url:
+                sentence += f" [{url}]"
+            if not sentence.endswith("."):
+                sentence += "."
+            sentences.append(sentence)
         blocks.append(f"On {topic}: " + " ".join(sentences))
     return "\n\n".join(blocks)
 
