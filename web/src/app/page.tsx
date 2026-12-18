@@ -315,23 +315,25 @@ export default function HomePage() {
 
             {(report?.evidence || []).some((e) => e.kind === "web") ? (
               <div className="block">
-                <h3>Web context</h3>
+                <h3>Web retrieval</h3>
+                <p className="muted" style={{ marginTop: 0 }}>
+                  Supporting background from the web — not used as numeric evidence.
+                </p>
                 <ul>
                   {(report?.evidence || [])
                     .filter((e) => e.kind === "web")
                     .map((e) => (
                       <li key={`${e.doc ?? ""}-${e.url ?? ""}`}>
-                        <strong>{e.title ?? "Web result"}</strong>
+                        <div>
+                          <strong>{e.title ?? "Web result"}</strong>
+                          {e.topic ? <span className="status-pill">{e.topic}</span> : null}
+                        </div>
+                        {e.snippet ? <p className="muted" style={{ margin: "0.25rem 0" }}>{e.snippet}</p> : null}
                         {e.url ? (
-                          <span className="muted">
-                            {" "}
-                            —{" "}
-                            <a href={e.url} target="_blank" rel="noreferrer">
-                              {e.url}
-                            </a>
-                          </span>
+                          <a href={e.url} target="_blank" rel="noreferrer">
+                            {e.url}
+                          </a>
                         ) : null}
-                        {e.snippet ? <div className="muted">{e.snippet}</div> : null}
                       </li>
                     ))}
                 </ul>

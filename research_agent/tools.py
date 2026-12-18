@@ -94,12 +94,29 @@ def verify_claims(topic: str, tolerance_pct: float = 20.0) -> VerifyResult:
     return {"status": "ok", "verdict": "consistent", "details": []}
 
 
+def _clean_text(value: str, limit: int = 280) -> str:
+    """Normalize web snippet/title text for readable answers."""
+    import html
+    import re
+
+    text = html.unescape(str(value or ""))
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > limit:
+        cut = text[: limit - 1].rsplit(" ", 1)[0]
+        text = (cut or text[: limit - 1]).rstrip(".,;:") + "…"
+    return text
+
+
 def _ddg_text(query: str, max_results: int = 3) -> list[dict[str, Any]]:
     """Isolated for monkeypatching in tests."""
-    from duckduckgo_search import DDGS
+    try:
+        from ddgs import DDGS
+    except ImportError:  # pragma: no cover - older package name
+        from duckduckgo_search import DDGS
 
-    with DDGS() as ddgs:
-        return list(ddgs.text(query, max_results=max_results))
+    with DDGS() as client:
+        return list(client.text(query, max_results=max_results))
 
 
 def web_search(query: str) -> WebSearchResult:
@@ -110,12 +127,17 @@ def web_search(query: str) -> WebSearchResult:
         return {"status": "error", "results": [], "error": str(exc)}
     hits: list[WebHit] = []
     for i, row in enumerate(raw):
+        title = _clean_text(str(row.get("title") or "Untitled"), limit=120)
+        snippet = _clean_text(str(row.get("body") or row.get("snippet") or ""), limit=220)
+        url = str(row.get("href") or row.get("link") or "").strip()
+        if not title and not snippet:
+            continue
         hits.append(
             {
                 "id": f"web-{topic}-{i+1}",
-                "title": str(row.get("title") or "Untitled"),
-                "url": str(row.get("href") or row.get("link") or ""),
-                "snippet": str(row.get("body") or row.get("snippet") or ""),
+                "title": title or "Untitled",
+                "url": url,
+                "snippet": snippet,
                 "topic": topic,
             }
         )

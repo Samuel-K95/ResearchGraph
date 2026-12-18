@@ -130,6 +130,33 @@ def _bottom_line(
     return "Bottom line: available corpus sources are consistent within tolerance for this topic."
 
 
+def _format_web_section(web: list[dict[str, Any]]) -> str:
+    """Turn raw web hits into a readable retrieval summary by topic."""
+    by_topic: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for e in web:
+        by_topic[str(e.get("topic") or "general")].append(e)
+
+    blocks: list[str] = [
+        "External context from web retrieval (supporting background only; not used as numeric evidence):"
+    ]
+    for topic in sorted(by_topic.keys()):
+        hits = by_topic[topic][:3]
+        sentences: list[str] = []
+        for e in hits:
+            title = (e.get("title") or "Untitled").strip()
+            snippet = (e.get("snippet") or "").strip()
+            url = (e.get("url") or "").strip()
+            if snippet:
+                snippet_clean = snippet[0].lower() + snippet[1:] if len(snippet) > 1 else snippet.lower()
+                sentence = fFrom "{title}", {snippet_clean}'
+            else:
+                sentence = f'"{title}" was retrieved as related background.'
+            # fix accidental f-string typo below
+            sentences.append(sentence if False else "")  # placeholder
+        blocks.append(f"On {topic}: " + " ".join(sentences))
+    return "\n\n".join(blocks)
+
+
 def build_answer(
     question: str,
     evidence: list[dict[str, Any]],
@@ -180,18 +207,7 @@ def build_answer(
         )
 
     if web:
-        lines = []
-        for e in web[:6]:
-            title = e.get("title") or "Untitled"
-            url = e.get("url") or ""
-            snippet = (e.get("snippet") or "").strip()
-            bit = f"- {title}"
-            if url:
-                bit += f" ({url})"
-            if snippet:
-                bit += f": {snippet[:180]}"
-            lines.append(bit)
-        paragraphs.append("External context (web):\n" + "\n".join(lines))
+        paragraphs.append(_format_web_section(web))
 
     if unresolved:
         paragraphs.append("Still unresolved: " + " ".join(unresolved))

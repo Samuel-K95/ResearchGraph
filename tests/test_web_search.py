@@ -7,16 +7,54 @@ from research_agent.tools import default_tools, web_search
 
 
 def test_web_search_ok(monkeypatch):
-    def fake_text(self, query, max_results=3):
-        return [
-            {"title": "Solar guide", "href": "https://example.com/solar", "body": "Solar farms produce power."},
-        ]
-
-    monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: fake_text(None, query, max_results))
+    monkeypatch.setattr(
+        "research_agent.tools._ddg_text",
+        lambda query, max_results=3: [
+            {
+                "title": "  Solar <b>guide</b>  ",
+                "href": "https://example.com/solar",
+                "body": "Solar   farms   produce   power.  Extra words " + ("x " * 80),
+            },
+        ],
+    )
     res = web_search("solar renewable energy")
     assert res["status"] == "ok"
     assert len(res["results"]) == 1
     assert res["results"][0]["url"] == "https://example.com/solar"
+    assert "<b>" not in res["results"][0]["title"]
+    assert "Solar guide" in res["results"][0]["title"]
+    assert len(res["results"][0]["snippet"]) <= 230
+
+
+def test_web_answer_formatting():
+    from research_agent.summarize import build_answer
+
+    text = build_answer(
+        "Research wind",
+        [
+            {
+                "kind": "corpus",
+                "topic": "wind",
+                "metric": "cost_usd_per_watt",
+                "value": 1.5,
+                "source": "Cost Report 2020",
+                "doc": "d5",
+            },
+            {
+                "kind": "web",
+                "topic": "wind",
+                "title": "Wind overview",
+                "url": "https://example.com/wind",
+                "snippet": "Wind turbines generate electricity for communities.",
+            },
+        ],
+        [],
+        "complete",
+    )
+    assert "External context from web retrieval" in text
+    assert "On wind:" in text
+    assert "Wind overview" in text
+    assert "https://example.com/wind" in text
 
 
 def test_web_search_empty(monkeypatch):
