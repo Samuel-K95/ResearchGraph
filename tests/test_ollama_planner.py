@@ -30,7 +30,7 @@ def test_plan_valid_json(monkeypatch):
         {"type": "verify", "topic": "solar", "query": "solar"},
     ]
 
-    def fake_post(self, url, json=None):  # noqa: A002
+    def fake_post(self, url, **kwargs):
         return _FakeResponse({"response": json.dumps(tasks)})
 
     monkeypatch.setattr(httpx.Client, "post", fake_post)
@@ -42,7 +42,7 @@ def test_plan_valid_json(monkeypatch):
 
 
 def test_plan_invalid_json_returns_none(monkeypatch):
-    def fake_post(self, url, json=None):  # noqa: A002
+    def fake_post(self, url, **kwargs):
         return _FakeResponse({"response": "not-json"})
 
     monkeypatch.setattr(httpx.Client, "post", fake_post)
@@ -50,7 +50,7 @@ def test_plan_invalid_json_returns_none(monkeypatch):
 
 
 def test_plan_timeout_returns_none(monkeypatch):
-    def fake_post(self, url, json=None):  # noqa: A002
+    def fake_post(self, url, **kwargs):
         raise httpx.TimeoutException("timeout")
 
     monkeypatch.setattr(httpx.Client, "post", fake_post)
