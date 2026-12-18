@@ -47,17 +47,20 @@ def _initial(question: str) -> dict:
         "report": {},
         "next": "",
         "decide_mode": "rule",
+        "mode": "",
+        "intent": "",
     }
 
 
 def test_success_path_collects_all_evidence(monkeypatch):
     monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     state = run_agent("Compare solar and wind power for a small town")
-    docs = {e["doc"] for e in state["evidence"] if e.get("kind") != "web"}
+    docs = {e["doc"] for e in state["evidence"] if e.get("kind") == "corpus"}
     assert docs == {"d1", "d2", "d3", "d4", "d5", "d6"}
-    # search x2 + verify x2 + web_search x2
-    assert state["steps"] == 6
+    # search x2 + verify x2 + web_search x2 + critic x2 + corroborate x1
+    assert state["steps"] == 9
     assert any("decide" in h for h in state["history"])
+    assert any("triage" in h for h in state["history"])
 
 
 def test_wind_contradiction_reported_solar_not(monkeypatch):
@@ -74,7 +77,7 @@ def test_transient_error_retried_no_evidence_lost(monkeypatch):
     monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     tools = _tools_with_search(flaky(1, error=True))
     state = run_agent("Compare solar and wind power for a small town", tools=tools)
-    docs = {e["doc"] for e in state["evidence"]}
+    docs = {e["doc"] for e in state["evidence"] if e.get("kind") == "corpus"}
     assert docs == {"d1", "d2", "d3", "d4", "d5", "d6"}
     assert state["report"]["status"] in ("complete", "partial")
 
@@ -101,7 +104,8 @@ def test_empty_triggers_replan_alias():
     assert any("replan" in h for h in state["history"])
 
 
-def test_unknown_topic_geothermal_partial():
+def test_unknown_topic_geothermal_partial(monkeypatch):
+    monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     state = run_agent("Tell me about geothermal energy")
     assert state["report"]["status"] == "partial"
     assert state["unresolved"]
@@ -110,7 +114,9 @@ def test_unknown_topic_geothermal_partial():
 def test_unclear_input_zero_steps():
     state = run_agent("hello there")
     assert state["steps"] == 0
-    assert any("No recognisable" in u for u in state["unresolved"])
+    assert state.get("mode") == "simple"
+    assert state["report"].get("mode") == "simple"
+    assert state["report"]["answer"]
 
 
 def test_step_limit(monkeypatch):

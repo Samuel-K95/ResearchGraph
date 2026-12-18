@@ -1,4 +1,4 @@
-"""ResearchGraph: stateful LangGraph agent with retries, replan, decide, and bounds."""
+"""ResearchGraph: triage → plan → tools → decide loop with critic/corroborate."""
 
 from __future__ import annotations
 
@@ -7,13 +7,15 @@ from typing import Annotated, Any, Callable, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from research_agent.corpus import ALIASES
+from research_agent.corpus import ALIASES, DOCS
 from research_agent.summarize import build_answer
-from research_agent.topics import KNOWN_TOPICS
+from research_agent.topics import energy_pack_topics, extract_topics, web_query_for
 from research_agent.tools import default_tools
+from research_agent.triage import triage_question
 
 MAX_RETRIES = 2
 MAX_STEPS = 28
+MAX_FETCH_PER_TOPIC = 2
 
 
 class Task(TypedDict):
@@ -39,35 +41,152 @@ class AgentState(TypedDict):
     report: dict
     next: str
     decide_mode: str
+    mode: str
+    intent: str
+
+
+def triage(state: AgentState) -> dict:
+    result = triage_question(state.get("question", ""))
+    source = "rule"
+    if state.get("decide_mode") == "ollama":
+        try:
+            from api.app.ollama_client import triage_with_ollama
+
+            llm = triage_with_ollama(state.get("question", ""))
+            if llm and llm.get("intent") in ("simple", "research", "clarify"):
+                result = llm
+                source = "ollama"
+        except Exception:  # noqa: BLE001
+            pass
+    intent = result["intent"]
+    mode = result["mode"]
+    out: dict[str, Any] = {
+        "intent": intent,
+        "mode": mode,
+        "history": [f"triage intent={intent} mode={mode} source={source}"],
+    }
+    if intent in ("simple", "clarify"):
+        answer = result.get("answer") or ""
+        out.update(
+            {
+                "tasks": [],
+                "current": 0,
+                "retries": 0,
+                "steps": 0,
+                "results": {},
+                "last_status": "",
+                "status": "complete",
+                "next": "synthesize",
+                "report": {
+                    "question": state.get("question", ""),
+                    "answer": answer,
+                    "findings": [],
+                    "evidence": [],
+                    "unresolved": [],
+                    "status": "complete",
+                    "mode": mode,
+                },
+            }
+        )
+    return out
+
+
+def route_after_triage(state: AgentState) -> str:
+    if state.get("intent") in ("simple", "clarify"):
+        return "synthesize"
+    return "planner"
+
+
+def _corpus_has_topic(topic: str) -> bool:
+    return any(d["topic"] == topic for d in DOCS)
 
 
 def planner(state: AgentState) -> dict:
     question = state.get("question", "")
-    lower = question.lower()
-    found = [t for t in KNOWN_TOPICS if t in lower]
+    if state.get("decide_mode") == "ollama":
+        try:
+            from api.app.ollama_client import plan_with_ollama
+
+            llm_tasks = plan_with_ollama(question)
+            if llm_tasks is not None:
+                out: dict[str, Any] = {
+                    "tasks": llm_tasks,
+                    "current": 0,
+                    "retries": 0,
+                    "steps": 0,
+                    "results": {},
+                    "status": "running",
+                    "report": {},
+                    "last_status": "",
+                    "next": "",
+                    "mode": "research",
+                    "intent": "research",
+                    "decide_mode": "ollama",
+                    "history": ["planner=ollama"],
+                }
+                if not llm_tasks:
+                    out["unresolved"] = ["No recognisable research topic in the question"]
+                return out
+        except Exception:  # noqa: BLE001
+            pass
+
+    topics = extract_topics(question)
+    pack = energy_pack_topics(question)
     unresolved: list[str] = []
     tasks: list[Task] = []
-    if not found:
+    tid = 0
+
+    if not topics:
         unresolved.append("No recognisable research topic in the question")
     else:
-        tid = 0
-        for topic in found:
-            tasks.append(
-                {"id": tid, "type": "search", "topic": topic, "query": topic, "tried": [topic]}
-            )
-            tid += 1
-        for topic in found:
-            tasks.append(
-                {"id": tid, "type": "verify", "topic": topic, "query": topic, "tried": [topic]}
-            )
-            tid += 1
-        for topic in found:
-            q = f"{topic} renewable energy"
+        # Corpus grounding only for energy-pack topics that have docs
+        for topic in topics:
+            if topic in pack and _corpus_has_topic(topic):
+                tasks.append(
+                    {"id": tid, "type": "search", "topic": topic, "query": topic, "tried": [topic]}
+                )
+                tid += 1
+        for topic in topics:
+            if topic in pack and _corpus_has_topic(topic):
+                tasks.append(
+                    {"id": tid, "type": "verify", "topic": topic, "query": topic, "tried": [topic]}
+                )
+                tid += 1
+        # Energy pack topic without docs: still try search once so empty→replan/unresolved stays testable
+        for topic in topics:
+            if topic in pack and not _corpus_has_topic(topic):
+                tasks.append(
+                    {"id": tid, "type": "search", "topic": topic, "query": topic, "tried": [topic]}
+                )
+                tid += 1
+
+        # Web enrichment (domain-agnostic)
+        for topic in topics:
+            q = web_query_for(topic, question)
             tasks.append(
                 {"id": tid, "type": "web_search", "topic": topic, "query": q, "tried": [q]}
             )
             tid += 1
-    out: dict[str, Any] = {
+
+        # Critic sub-agent tasks (per topic)
+        for topic in topics:
+            tasks.append(
+                {"id": tid, "type": "critic", "topic": topic, "query": topic, "tried": [topic]}
+            )
+            tid += 1
+
+        # Verifier / corroborate once across all evidence
+        tasks.append(
+            {
+                "id": tid,
+                "type": "corroborate",
+                "topic": topics[0],
+                "query": topics[0],
+                "tried": [topics[0]],
+            }
+        )
+
+    planned: dict[str, Any] = {
         "tasks": tasks,
         "current": 0,
         "retries": 0,
@@ -77,11 +196,14 @@ def planner(state: AgentState) -> dict:
         "report": {},
         "last_status": "",
         "next": "",
+        "mode": "research",
+        "intent": "research",
         "decide_mode": state.get("decide_mode") or "rule",
+        "history": ["planner=rule"],
     }
     if unresolved:
-        out["unresolved"] = unresolved
-    return out
+        planned["unresolved"] = unresolved
+    return planned
 
 
 def make_executor(tools: dict[str, Callable]):
@@ -95,7 +217,34 @@ def make_executor(tools: dict[str, Callable]):
         try:
             if tool is None:
                 raise KeyError(f"unknown tool {task['type']}")
-            res = tool(task["query"])
+            ttype = task["type"]
+            if ttype == "web_search":
+                res = tool(task["query"], topic=task.get("topic"))
+            elif ttype == "fetch_page":
+                res = tool(task["query"])
+            elif ttype == "critic":
+                res = tool(task["query"], evidence=list(state.get("evidence") or []))
+            elif ttype == "corroborate":
+                res = tool(task.get("topic") or task["query"], evidence=list(state.get("evidence") or []))
+            elif ttype == "verify":
+                res = tool(task["query"])
+            else:
+                res = tool(task["query"])
+        except TypeError:
+            # Tools that only accept query
+            try:
+                res = tool(task["query"])
+            except Exception as exc:  # noqa: BLE001
+                res = {
+                    "status": "error",
+                    "error": str(exc),
+                    "results": [],
+                    "doc": None,
+                    "verdict": "error",
+                    "details": [],
+                    "flags": [],
+                    "evidence": [],
+                }
         except Exception as exc:  # noqa: BLE001
             res = {
                 "status": "error",
@@ -104,6 +253,8 @@ def make_executor(tools: dict[str, Callable]):
                 "doc": None,
                 "verdict": "error",
                 "details": [],
+                "flags": [],
+                "evidence": [],
             }
         status = res.get("status", "error")
         merged = {**state.get("results", {}), task["id"]: res}
@@ -119,6 +270,14 @@ def make_executor(tools: dict[str, Callable]):
     return executor
 
 
+def _current_task(state: AgentState) -> dict[str, Any] | None:
+    tasks = state.get("tasks") or []
+    idx = state.get("current", 0)
+    if idx < len(tasks):
+        return tasks[idx]
+    return None
+
+
 def rule_decide(state: AgentState) -> str:
     if state.get("steps", 0) >= MAX_STEPS:
         return "synthesize"
@@ -130,20 +289,52 @@ def rule_decide(state: AgentState) -> str:
             return "retry"
         return "unresolved"
     if status == "empty":
-        tasks = state.get("tasks") or []
-        idx = state.get("current", 0)
-        if idx < len(tasks):
-            task = tasks[idx]
-            # Empty web enrichment is optional — continue without failing the run
-            if task["type"] == "web_search":
+        task = _current_task(state)
+        if task:
+            # Optional paths — continue without failing the run
+            if task["type"] in ("web_search", "fetch_page", "critic", "corroborate", "verify"):
                 return "advance"
             if task["type"] == "search":
                 aliases = ALIASES.get(task["topic"], [])
                 tried = task.get("tried") or []
                 if any(a not in tried for a in aliases):
                     return "replan"
+                # Open-domain / no-corpus topics: skip empty search without unresolved noise
+                if not aliases and not _corpus_has_topic(str(task.get("topic") or "")):
+                    return "advance"
         return "unresolved"
     return "unresolved"
+
+
+def _sanitize_decide_action(state: AgentState, action: str | None) -> tuple[str, str]:
+    """Hard safety rails so a bad LLM decide cannot discard successful tool results."""
+    status = state.get("last_status")
+    task = _current_task(state)
+    # Successful tools must always advance (this was discarding web_search hits)
+    if status == "ok":
+        return "advance", "rule"
+    if status == "empty" and task and task["type"] in (
+        "web_search",
+        "fetch_page",
+        "critic",
+        "corroborate",
+        "verify",
+    ):
+        return "advance", "rule"
+    if status == "empty" and task and task["type"] == "search":
+        aliases = ALIASES.get(task["topic"], [])
+        if not aliases and not _corpus_has_topic(str(task.get("topic") or "")):
+            return "advance", "rule"
+    if action in {"advance", "retry", "replan", "unresolved", "synthesize"}:
+        # Never let LLM "retry" an already-ok result or replan web enrichment forever
+        if action == "retry" and status != "error":
+            return rule_decide(state), "rule"
+        if action == "replan" and task and task["type"] != "search":
+            return rule_decide(state), "rule"
+        if action == "unresolved" and status == "ok":
+            return "advance", "rule"
+        return action, "ollama"
+    return rule_decide(state), "rule"
 
 
 def decide(state: AgentState) -> dict:
@@ -155,11 +346,13 @@ def decide(state: AgentState) -> dict:
             from api.app.ollama_client import decide_with_ollama
 
             action = decide_with_ollama(state)
-            if action:
-                source = "ollama"
         except Exception:  # noqa: BLE001
             action = None
-    if action not in {"advance", "retry", "replan", "unresolved", "synthesize"}:
+        action, source = _sanitize_decide_action(state, action)
+        if source == "rule" and action:
+            # Keep explicit note when we overrode or fell back
+            pass
+    else:
         action = rule_decide(state)
         source = "rule"
     return {
@@ -172,10 +365,16 @@ def route_after_decide(state: AgentState) -> str:
     return state.get("next") or "unresolved"
 
 
+def _next_task_id(tasks: list[Task]) -> int:
+    if not tasks:
+        return 0
+    return max(t["id"] for t in tasks) + 1
+
+
 def advance(state: AgentState) -> dict:
-    tasks = state["tasks"]
+    tasks = [dict(t) for t in state["tasks"]]
     idx = state["current"]
-    task = tasks[idx]
+    task = dict(tasks[idx])
     res = state.get("results", {}).get(task["id"], {})
     updates: dict[str, Any] = {
         "current": idx + 1,
@@ -193,6 +392,9 @@ def advance(state: AgentState) -> dict:
                     "metric": doc["metric"],
                     "value": doc["value"],
                     "source": doc["source"],
+                    "claim": f"{doc['metric']}={doc['value']}",
+                    "corroborated": False,
+                    "source_tier": "corpus",
                 }
             )
         if evidence:
@@ -208,14 +410,90 @@ def advance(state: AgentState) -> dict:
                     "title": hit.get("title"),
                     "url": hit.get("url"),
                     "snippet": hit.get("snippet"),
+                    "claim": hit.get("snippet") or hit.get("title"),
                     "source": hit.get("title") or "web",
+                    "corroborated": False,
+                    "source_tier": "web",
                 }
             )
         if evidence:
             updates["evidence"] = evidence
+        # Researcher: queue fetch_page for top URLs (before critic/corroborate)
+        existing_fetch = {
+            t["query"] for t in tasks if t.get("type") == "fetch_page"
+        }
+        insert_at = idx + 1
+        added = 0
+        new_tasks: list[Task] = []
+        for hit in res.get("results", [])[:MAX_FETCH_PER_TOPIC]:
+            url = (hit.get("url") or "").strip()
+            if not url or url in existing_fetch:
+                continue
+            new_tasks.append(
+                {
+                    "id": _next_task_id(tasks + new_tasks),
+                    "type": "fetch_page",
+                    "topic": task["topic"],
+                    "query": url,
+                    "tried": [url],
+                }
+            )
+            added += 1
+        if new_tasks:
+            tasks = tasks[:insert_at] + new_tasks + tasks[insert_at:]
+            updates["tasks"] = tasks
+            updates["history"] = [
+                f"advance task={task['id']}",
+                f"researcher queued fetch_page n={added} topic={task['topic']}",
+            ]
+    if task["type"] == "fetch_page" and res.get("status") == "ok":
+        text = res.get("text") or ""
+        updates["evidence"] = [
+            {
+                "kind": "page",
+                "doc": f"page-{task['id']}",
+                "topic": task["topic"],
+                "title": res.get("title") or task["query"],
+                "url": res.get("url") or task["query"],
+                "snippet": text[:220],
+                "text": text,
+                "claim": text[:280],
+                "source": res.get("title") or "page",
+                "corroborated": False,
+                "source_tier": "page",
+            }
+        ]
+    if task["type"] == "critic" and res.get("status") in ("ok", "empty"):
+        flags = res.get("flags") or []
+        details = res.get("details") or []
+        # Critic notes stay in history only — they must not flip the run to "partial"
+        # or bury a readable answer under false "Needs attention" noise.
+        updates["history"] = [
+            f"advance task={task['id']}",
+            f"critic flags={flags or ['none']} details={details}",
+        ]
+    if task["type"] == "corroborate" and res.get("status") == "ok":
+        # Replace evidence with corroborated annotations (reset via synthesize reading results)
+        # Annotated list uses operator.add — store replacement marker in results only;
+        # attach a synthetic replace by setting evidence to delta of updated fields is hard.
+        # Instead stash full list in results and let synthesize prefer it.
+        updates["history"] = [
+            f"advance task={task['id']}",
+            "verifier corroborate=" + ",".join(res.get("details") or []),
+        ]
+        # Store under results already; synthesize will merge. Also push claim updates
+        # as no-op evidence if empty — synthesize reads results for corroborate.
     if task["type"] == "verify" and res.get("verdict") == "contradiction":
         details = res.get("details") or []
         updates["unresolved"] = [f"Conflicting evidence: {'; '.join(details)}"]
+        # Mark matching corpus evidence as conflict when we can
+        conflict_ev = []
+        for e in state.get("evidence") or []:
+            if e.get("topic") == task["topic"] and e.get("kind") == "corpus":
+                conflict_ev.append({**e, "conflict": True, "corroborated": False})
+        if conflict_ev:
+            # Cannot replace; synthesize uses verify unresolved. Skip.
+            pass
     return updates
 
 
@@ -255,6 +533,12 @@ def mark_unresolved(state: AgentState) -> dict:
     idx = state["current"]
     task = tasks[idx]
     status = state.get("last_status", "error")
+    # Guard: never drop a successful result into "failed: ok"
+    if status == "ok":
+        return {
+            **advance(state),
+            "history": [f"unresolved-guard advanced ok task={task['id']}"],
+        }
     note = f"Task {task['id']} ({task['type']} {task['topic']}) failed: {status}"
     return {
         "unresolved": [note],
@@ -264,8 +548,30 @@ def mark_unresolved(state: AgentState) -> dict:
     }
 
 
+def _apply_corroboration(state: AgentState, evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """If a corroborate tool result exists, prefer its annotated evidence list."""
+    results = state.get("results") or {}
+    for task in state.get("tasks") or []:
+        if task.get("type") != "corroborate":
+            continue
+        res = results.get(task["id"]) or {}
+        if res.get("status") == "ok" and isinstance(res.get("evidence"), list) and res["evidence"]:
+            return list(res["evidence"])
+    return evidence
+
+
 def synthesize(state: AgentState) -> dict:
-    evidence = state.get("evidence") or []
+    # Simple/clarify triage already filled report
+    existing = state.get("report") or {}
+    if state.get("intent") in ("simple", "clarify") and existing.get("answer"):
+        return {
+            "status": "complete",
+            "report": existing,
+            "mode": state.get("mode") or "simple",
+            "history": ["synthesize status=complete mode=simple"],
+        }
+
+    evidence = _apply_corroboration(state, list(state.get("evidence") or []))
     unresolved = state.get("unresolved") or []
     steps = state.get("steps", 0)
     tasks = state.get("tasks") or []
@@ -273,9 +579,10 @@ def synthesize(state: AgentState) -> dict:
 
     findings_set: set[str] = set()
     for e in evidence:
-        if e.get("kind") == "web":
+        if e.get("kind") in ("web", "page"):
             title = e.get("title") or "web"
-            findings_set.add(f"web {e.get('topic')}: {title} ({e.get('url')})")
+            tag = "ok" if e.get("corroborated") else "unconfirmed"
+            findings_set.add(f"{tag} {e.get('topic')}: {title} ({e.get('url')})")
         elif e.get("metric") is not None:
             findings_set.add(
                 f"{e['topic']} {e['metric']} = {e['value']} ({e['source']}, {e['doc']})"
@@ -291,6 +598,7 @@ def synthesize(state: AgentState) -> dict:
 
     question = state.get("question", "")
     answer = build_answer(question, evidence, unresolved, status)
+    mode = state.get("mode") or "research"
     report = {
         "question": question,
         "answer": answer,
@@ -298,10 +606,12 @@ def synthesize(state: AgentState) -> dict:
         "evidence": evidence,
         "unresolved": unresolved,
         "status": status,
+        "mode": mode,
     }
     return {
         "status": status,
         "report": report,
+        "mode": mode,
         "history": [f"synthesize status={status}"],
     }
 
@@ -312,7 +622,6 @@ def route_after_plan(state: AgentState) -> str:
     return "synthesize"
 
 
-# Back-compat alias for older imports
 def route_after_exec(state: AgentState) -> str:
     return rule_decide(state)
 
@@ -332,6 +641,7 @@ def build_graph(
 ):
     tools = tools or default_tools()
     g = StateGraph(AgentState)
+    g.add_node("triage", triage)
     g.add_node("planner", planner)
     g.add_node("executor", make_executor(tools))
     g.add_node("decide", decide)
@@ -341,7 +651,12 @@ def build_graph(
     g.add_node("unresolved", mark_unresolved)
     g.add_node("synthesize", synthesize)
 
-    g.add_edge(START, "planner")
+    g.add_edge(START, "triage")
+    g.add_conditional_edges(
+        "triage",
+        route_after_triage,
+        {"planner": "planner", "synthesize": "synthesize"},
+    )
     g.add_conditional_edges("planner", route_after_plan, {"executor": "executor", "synthesize": "synthesize"})
     g.add_edge("executor", "decide")
     g.add_conditional_edges(
@@ -393,6 +708,8 @@ def _blank_state(question: str, decide_mode: str = "rule") -> dict[str, Any]:
         "report": {},
         "next": "",
         "decide_mode": decide_mode,
+        "mode": "",
+        "intent": "",
     }
 
 

@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 
 import httpx
-import pytest
 
 from api.app.ollama_client import ollama_generate_timeout, plan_with_ollama, probe_ollama
-from api.app.services.runner import _ollama_plan_state
+from research_agent.graph import planner
 
 
 class _FakeResponse:
@@ -36,10 +35,13 @@ def test_plan_valid_json(monkeypatch):
     monkeypatch.setattr(httpx.Client, "post", fake_post)
     result = plan_with_ollama("Research solar")
     assert result is not None
-    assert len(result) == 3  # search + verify + auto web_search enrich
-    assert result[0]["type"] == "search"
+    types = [t["type"] for t in result]
+    assert types[0] == "search"
+    assert types[1] == "verify"
+    assert "web_search" in types
+    assert "critic" in types
+    assert "corroborate" in types
     assert result[0]["topic"] == "solar"
-    assert result[2]["type"] == "web_search"
 
 
 def test_plan_normalizes_solar_power_phrase(monkeypatch):
@@ -78,11 +80,30 @@ def test_plan_timeout_returns_none(monkeypatch):
 
 
 def test_fallback_to_rule_when_ollama_fails(monkeypatch):
-    monkeypatch.setattr("api.app.services.runner.plan_with_ollama", lambda q: None)
-    planned = _ollama_plan_state("Research solar power")
+    monkeypatch.setattr("api.app.ollama_client.plan_with_ollama", lambda q: None)
+    planned = planner(
+        {
+            "question": "Research solar power",
+            "decide_mode": "ollama",
+            "tasks": [],
+            "current": 0,
+            "results": {},
+            "evidence": [],
+            "history": [],
+            "unresolved": [],
+            "retries": 0,
+            "steps": 0,
+            "last_status": "",
+            "status": "running",
+            "report": {},
+            "next": "",
+            "mode": "",
+            "intent": "",
+        }
+    )
     assert planned["tasks"]
     assert any(t["topic"] == "solar" for t in planned["tasks"])
-    assert any("fallback=rule" in h for h in planned.get("history", []))
+    assert any("planner=rule" in h for h in planned.get("history", []))
 
 
 def test_probe_unavailable(monkeypatch):

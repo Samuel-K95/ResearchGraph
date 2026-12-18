@@ -51,10 +51,8 @@ def test_web_answer_formatting():
         [],
         "complete",
     )
-    assert "External context from web retrieval" in text
-    assert "On wind:" in text
-    assert "Wind overview" in text
-    assert "https://example.com/wind" in text
+    assert "External context (web)" in text
+    assert "[Wind overview](https://example.com/wind)" in text
 
 
 def test_web_search_empty(monkeypatch):
@@ -92,7 +90,9 @@ def test_planner_emits_web_search_after_verify():
         }
     )
     types = [t["type"] for t in out["tasks"]]
-    assert types == ["search", "search", "verify", "verify", "web_search", "web_search"]
+    assert types[:6] == ["search", "search", "verify", "verify", "web_search", "web_search"]
+    assert types.count("critic") == 2
+    assert types[-1] == "corroborate"
 
 
 def test_enrichment_run_includes_web_evidence(monkeypatch):
