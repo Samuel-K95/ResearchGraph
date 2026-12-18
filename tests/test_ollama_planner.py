@@ -1,0 +1,74 @@
+"""Ollama planner validation and rule-based fallback tests (mocked HTTP)."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from api.app.ollama_client import plan_with_ollama, probe_ollama
+from api.app.services.runner import _ollama_plan_state
+
+
+class _FakeResponse:
+    def __init__(self, payload: dict, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError("err", request=None, response=None)
+
+    def json(self):
+        return self._payload
+
+
+def test_plan_valid_json(monkeypatch):
+    tasks = [
+        {"type": "search", "topic": "solar", "query": "solar"},
+        {"type": "verify", "topic": "solar", "query": "solar"},
+    ]
+
+    def fake_post(self, url, json=None):  # noqa: A002
+        return _FakeResponse({"response": json.dumps(tasks)})
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    result = plan_with_ollama("Research solar")
+    assert result is not None
+    assert len(result) == 2
+    assert result[0]["type"] == "search"
+    assert result[0]["topic"] == "solar"
+
+
+def test_plan_invalid_json_returns_none(monkeypatch):
+    def fake_post(self, url, json=None):  # noqa: A002
+        return _FakeResponse({"response": "not-json"})
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    assert plan_with_ollama("Research solar") is None
+
+
+def test_plan_timeout_returns_none(monkeypatch):
+    def fake_post(self, url, json=None):  # noqa: A002
+        raise httpx.TimeoutException("timeout")
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    assert plan_with_ollama("Research solar") is None
+
+
+def test_fallback_to_rule_when_ollama_fails(monkeypatch):
+    monkeypatch.setattr("api.app.services.runner.plan_with_ollama", lambda q: None)
+    planned = _ollama_plan_state("Research solar power")
+    assert planned["tasks"]
+    assert any(t["topic"] == "solar" for t in planned["tasks"])
+    assert any("fallback=rule" in h for h in planned.get("history", []))
+
+
+def test_probe_unavailable(monkeypatch):
+    def fake_get(self, url):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    info = probe_ollama()
+    assert info["status"] == "unavailable"
