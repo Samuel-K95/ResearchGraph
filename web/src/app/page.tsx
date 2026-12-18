@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Run,
   Health,
@@ -10,18 +10,28 @@ import {
   getRun,
   listRuns,
 } from "@/lib/api";
+import {
+  DEMO_QUESTIONS,
+  comparisonRows,
+  groupEvidence,
+  metricLabel,
+  nodeLabel,
+  statusPlain,
+} from "@/lib/report";
 
 type TraceEvent = { node: string; seq: number };
 
 export default function HomePage() {
-  const [question, setQuestion] = useState("Compare solar and wind power for a small town");
+  const [question, setQuestion] = useState<string>(DEMO_QUESTIONS[0].q);
   const [planner, setPlanner] = useState<"rule" | "ollama">("rule");
   const [health, setHealth] = useState<Health | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyHint, setBusyHint] = useState("");
   const [run, setRun] = useState<Run | null>(null);
   const [trace, setTrace] = useState<TraceEvent[]>([]);
   const [history, setHistory] = useState<Run[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [showPath, setShowPath] = useState(false);
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -65,142 +75,291 @@ export default function HomePage() {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setRun(null);
+    setTrace([]);
+    setShowPath(false);
+    setBusyHint(
+      planner === "ollama"
+        ? "Local LLM may take 30–90s on first load (CPU). Hang tight…"
+        : "Searching corpus, verifying claims…"
+    );
     try {
       const created = await createRun(question.trim(), planner);
       setRun(created);
       await loadEvents(created.id);
       await refreshHistory();
+      setShowPath(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Run failed");
     } finally {
       setBusy(false);
+      setBusyHint("");
     }
   }
 
   async function openRun(id: string) {
     setBusy(true);
     setError(null);
+    setBusyHint("Loading saved run…");
     try {
       const got = await getRun(id);
       setRun(got);
       setQuestion(got.question);
+      setPlanner(got.planner === "ollama" ? "ollama" : "rule");
       await loadEvents(id);
+      setShowPath(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open run");
     } finally {
       setBusy(false);
+      setBusyHint("");
     }
   }
 
   const ollamaStatus = health?.ollama?.status || "unavailable";
+  const report = run?.report;
+  const verdict = statusPlain(report?.status || run?.status);
+  const evidenceGroups = useMemo(() => groupEvidence(report?.evidence || []), [report]);
+  const rows = useMemo(() => comparisonRows(report?.evidence || []), [report]);
+  const unresolved = report?.unresolved || run?.unresolved || [];
 
   return (
     <main>
-      <p className="badge" style={{ marginBottom: "1rem" }}>
-        <span className={`dot ${ollamaStatus}`} />
-        Ollama: {ollamaStatus}
-        {health?.ollama?.model ? ` · ${health.ollama.model}` : ""}
-        {" · "}
-        DB: {health?.database || "offline"}
-      </p>
+      <header className="topbar">
+        <p className="badge">
+          <span className={`dot ${ollamaStatus}`} />
+          Local LLM: {ollamaStatus}
+          {health?.ollama?.model ? ` (${health.ollama.model})` : ""}
+          <span className="sep">·</span>
+          Database: {health?.database === "ok" ? "connected" : "offline"}
+        </p>
+      </header>
 
       <h1 className="brand">ResearchGraph</h1>
       <p className="lede">
-        Ask a research question. The agent plans, searches a fixed corpus, verifies claims, and
-        surfaces contradictions instead of inventing answers.
+        Ask about <strong>solar</strong> or <strong>wind</strong>. The agent searches a fixed evidence
+        corpus, checks sources against each other, and shows conflicts instead of inventing an answer.
       </p>
 
       <form className="ask shell" onSubmit={onSubmit}>
-        <label htmlFor="question">Research question</label>
+        <label htmlFor="question">Your research question</label>
         <textarea
           id="question"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Compare solar and wind power for a small town"
+          disabled={busy}
         />
+
+        <div className="examples">
+          <span className="examples-label">Try one</span>
+          <div className="example-row">
+            {DEMO_QUESTIONS.map((item) => (
+              <button
+                key={item.q}
+                type="button"
+                className={`example ${question === item.q ? "selected" : ""}`}
+                disabled={busy}
+                title={item.blurb}
+                onClick={() => setQuestion(item.q)}
+              >
+                {item.q}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="controls">
-          <div className="planner" role="group" aria-label="Planner">
-            <button
-              type="button"
-              className={planner === "rule" ? "active" : ""}
-              onClick={() => setPlanner("rule")}
-            >
-              Rule-based
-            </button>
-            <button
-              type="button"
-              className={planner === "ollama" ? "active" : ""}
-              onClick={() => setPlanner("ollama")}
-            >
-              Local LLM
-            </button>
+          <div>
+            <div className="planner" role="group" aria-label="How to plan tasks">
+              <button
+                type="button"
+                className={planner === "rule" ? "active" : ""}
+                disabled={busy}
+                onClick={() => setPlanner("rule")}
+              >
+                Fast (rules)
+              </button>
+              <button
+                type="button"
+                className={planner === "ollama" ? "active" : ""}
+                disabled={busy || ollamaStatus !== "ready"}
+                onClick={() => setPlanner("ollama")}
+              >
+                Local LLM
+              </button>
+            </div>
+            <p className="hint">
+              {planner === "rule"
+                ? "Deterministic planner — best for demos and tests."
+                : ollamaStatus !== "ready"
+                  ? "Local LLM is not ready yet."
+                  : "Uses Ollama to draft tasks; falls back to rules if needed. First call can be slow."}
+            </p>
           </div>
           <button className="primary" type="submit" disabled={busy || !question.trim()}>
-            {busy ? "Running…" : "Run research"}
+            {busy ? "Researching…" : "Run research"}
           </button>
         </div>
-        {error ? <p className="muted">{error}</p> : null}
+        {busyHint ? <p className="busy-hint">{busyHint}</p> : null}
+        {error ? <p className="error">{error}</p> : null}
       </form>
 
-      <div className="grid shell">
-        <section className="trace">
-          <h2 className="panel-title">Live path</h2>
-          {trace.length === 0 ? (
-            <p className="muted">Node trace appears here after a run.</p>
-          ) : (
-            <ol>
-              {trace.map((ev) => (
-                <li key={`${ev.seq}-${ev.node}`}>
-                  <span className="seq">{ev.seq}</span>
-                  <strong>{ev.node}</strong>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
+      <section className="report-panel shell">
+        <div className="report-head">
+          <h2 className="panel-title">Answer</h2>
+          {run ? <span className={`verdict ${verdict.tone}`}>{verdict.label}</span> : null}
+        </div>
 
-        <section className="report">
-          <h2 className="panel-title">
-            Report
-            {run?.status ? <span className="status-pill">{run.status}</span> : null}
-          </h2>
-          {!run?.report ? (
-            <p className="muted">Findings, evidence, and unresolved questions land here.</p>
-          ) : (
-            <>
-              <h3 className="muted">Findings</h3>
-              <ul>
-                {(run.report.findings || []).map((f) => (
-                  <li key={f}>{f}</li>
+        {!run?.report && !busy ? (
+          <p className="muted empty">
+            Run a question above. Results appear here as a plain-language verdict, a metric comparison,
+            and any unresolved conflicts.
+          </p>
+        ) : null}
+
+        {busy && !run ? <p className="muted empty">{busyHint || "Working…"}</p> : null}
+
+        {run?.report ? (
+          <div className="answer-body">
+            <p className="verdict-detail">{verdict.detail}</p>
+
+            <p className="asked">
+              <span className="kicker">Question</span>
+              {run.question}
+            </p>
+
+            {rows.length > 0 ? (
+              <div className="block">
+                <h3>What the sources say</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Topic</th>
+                        <th>Metric</th>
+                        <th>Values found</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => {
+                        const vals = row.values.map((v) => v.value);
+                        const spread =
+                          vals.length >= 2 ? ((Math.max(...vals) - Math.min(...vals)) / Math.max(...vals)) * 100 : 0;
+                        const conflict = spread > 20;
+                        return (
+                          <tr key={`${row.topic}-${row.metric}`} className={conflict ? "conflict-row" : ""}>
+                            <td className="topic">{row.topic}</td>
+                            <td>{metricLabel(row.metric)}</td>
+                            <td>
+                              <ul className="value-list">
+                                {row.values.map((v) => (
+                                  <li key={`${v.doc}-${v.value}`}>
+                                    <strong>{v.value}</strong>
+                                    <span className="muted">
+                                      {" "}
+                                      — {v.source} ({v.doc})
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                              {conflict ? (
+                                <p className="conflict-note">Conflict: ~{spread.toFixed(0)}% spread (tolerance 20%)</p>
+                              ) : vals.length >= 2 ? (
+                                <p className="ok-note">Sources agree within 20% tolerance</p>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="block">
+                <h3>What the sources say</h3>
+                <p className="muted">No evidence collected for this run.</p>
+              </div>
+            )}
+
+            {unresolved.length > 0 ? (
+              <div className="block alert">
+                <h3>Needs attention</h3>
+                <ul>
+                  {unresolved.map((u) => (
+                    <li key={u}>{u}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="block">
+                <h3>Needs attention</h3>
+                <p className="ok-note">Nothing left unresolved.</p>
+              </div>
+            )}
+
+            {evidenceGroups.length > 0 ? (
+              <details className="block">
+                <summary>Evidence by topic ({report?.evidence?.length || 0} docs)</summary>
+                {evidenceGroups.map((g) => (
+                  <div key={g.topic} className="evidence-group">
+                    <h4>{g.topic}</h4>
+                    <ul>
+                      {g.items.map((e) => (
+                        <li key={`${e.doc}-${e.metric}`}>
+                          <strong>
+                            {metricLabel(String(e.metric))} = {e.value}
+                          </strong>
+                          <span className="muted">
+                            {" "}
+                            — {e.source} ({e.doc})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
-              <h3 className="muted">Unresolved</h3>
-              <ul>
-                {(run.report.unresolved || []).length === 0 ? (
-                  <li className="muted">None</li>
-                ) : (
-                  (run.report.unresolved || []).map((u) => <li key={u}>{u}</li>)
-                )}
-              </ul>
-            </>
-          )}
-        </section>
-      </div>
+              </details>
+            ) : null}
+
+            <details className="block" open={showPath && trace.length > 0}>
+              <summary>How the agent worked ({trace.length} steps · {run.steps} tool calls · planner: {run.planner})</summary>
+              {trace.length === 0 ? (
+                <p className="muted">No step trace stored for this run.</p>
+              ) : (
+                <ol className="path">
+                  {trace.map((ev) => (
+                    <li key={`${ev.seq}-${ev.node}`}>
+                      <span className="seq">{ev.seq}</span>
+                      <span>{nodeLabel(ev.node)}</span>
+                      <code>{ev.node}</code>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </details>
+          </div>
+        ) : null}
+      </section>
 
       <section className="history shell">
-        <h2 className="panel-title">History</h2>
+        <h2 className="panel-title">Recent runs</h2>
         {history.length === 0 ? (
-          <p className="muted">Past runs are stored in Postgres and listed here.</p>
+          <p className="muted">No saved runs yet.</p>
         ) : (
-          <ul>
-            {history.map((h) => (
-              <li key={h.id}>
-                <button type="button" onClick={() => openRun(h.id)}>
-                  {h.question}
-                </button>
-                <span className="status-pill">{h.status}</span>
-              </li>
-            ))}
+          <ul className="history-list">
+            {history.map((h) => {
+              const s = statusPlain(h.status);
+              return (
+                <li key={h.id}>
+                  <button type="button" onClick={() => openRun(h.id)} disabled={busy}>
+                    <span className="hist-q">{h.question}</span>
+                    <span className={`verdict tiny ${s.tone}`}>{s.label}</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

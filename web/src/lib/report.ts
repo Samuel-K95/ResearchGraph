@@ -1,0 +1,118 @@
+/** Helpers to present ResearchGraph reports in plain language. */
+
+export type EvidenceItem = {
+  doc?: string;
+  topic?: string;
+  metric?: string;
+  value?: number;
+  source?: string;
+};
+
+export type ReportLike = {
+  findings?: string[];
+  evidence?: EvidenceItem[];
+  unresolved?: string[];
+  status?: string;
+} | null;
+
+const METRIC_LABELS: Record<string, string> = {
+  capacity_factor: "Capacity factor (%)",
+  cost_usd_per_watt: "Installed cost (USD/W)",
+};
+
+const NODE_LABELS: Record<string, string> = {
+  planner: "Plan research tasks",
+  executor: "Run a tool",
+  advance: "Save evidence / move on",
+  retry: "Retry after an error",
+  replan: "Try an alternate search term",
+  unresolved: "Mark task unresolved",
+  synthesize: "Build the final report",
+};
+
+export const DEMO_QUESTIONS = [
+  {
+    q: "Compare solar and wind power for a small town",
+    blurb: "Best demo — finds both topics and flags the wind conflict",
+  },
+  {
+    q: "Research solar power",
+    blurb: "Solar only — sources agree within tolerance",
+  },
+  {
+    q: "Research wind power",
+    blurb: "Wind only — capacity factors contradict",
+  },
+  {
+    q: "Tell me about geothermal energy",
+    blurb: "Unknown topic — aliases fail, ends partial",
+  },
+  {
+    q: "hello there",
+    blurb: "No topic — terminates with zero tool steps",
+  },
+] as const;
+
+export function statusPlain(status?: string | null): { label: string; detail: string; tone: string } {
+  switch (status) {
+    case "complete":
+      return {
+        label: "Complete",
+        detail: "All planned tasks finished. No open conflicts were left unresolved.",
+        tone: "ok",
+      };
+    case "partial":
+      return {
+        label: "Partial — open issues remain",
+        detail:
+          "The run finished, but something needs attention: conflicting sources, failed searches, or an unrecognized topic. That is intentional, not a crash.",
+        tone: "warn",
+      };
+    case "step_limit":
+      return {
+        label: "Stopped at step limit",
+        detail: "The agent hit its safety cap on tool calls before finishing every task.",
+        tone: "warn",
+      };
+    case "running":
+      return { label: "Running", detail: "Still working…", tone: "muted" };
+    default:
+      return { label: status || "Unknown", detail: "", tone: "muted" };
+  }
+}
+
+export function nodeLabel(node: string): string {
+  return NODE_LABELS[node] || node;
+}
+
+export function metricLabel(metric: string): string {
+  return METRIC_LABELS[metric] || metric.replaceAll("_", " ");
+}
+
+export function groupEvidence(evidence: EvidenceItem[] = []) {
+  const byTopic: Record<string, EvidenceItem[]> = {};
+  for (const e of evidence) {
+    const topic = (e.topic || "unknown").toLowerCase();
+    byTopic[topic] = byTopic[topic] || [];
+    byTopic[topic].push(e);
+  }
+  return Object.keys(byTopic)
+    .sort()
+    .map((topic) => ({ topic, items: byTopic[topic] }));
+}
+
+export function comparisonRows(evidence: EvidenceItem[] = []) {
+  const map = new Map<string, { topic: string; metric: string; values: { value: number; source: string; doc: string }[] }>();
+  for (const e of evidence) {
+    if (e.topic == null || e.metric == null || e.value == null) continue;
+    const key = `${e.topic}::${e.metric}`;
+    const row = map.get(key) || { topic: e.topic, metric: e.metric, values: [] };
+    row.values.push({
+      value: Number(e.value),
+      source: String(e.source || "unknown"),
+      doc: String(e.doc || "?"),
+    });
+    map.set(key, row);
+  }
+  return [...map.values()].sort((a, b) => a.topic.localeCompare(b.topic) || a.metric.localeCompare(b.metric));
+}
