@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 
-from api.app.ollama_client import plan_with_ollama, probe_ollama
+from api.app.ollama_client import ollama_generate_timeout, plan_with_ollama, probe_ollama
 from api.app.services.runner import _ollama_plan_state
 
 
@@ -72,3 +72,12 @@ def test_probe_unavailable(monkeypatch):
     monkeypatch.setattr(httpx.Client, "get", fake_get)
     info = probe_ollama()
     assert info["status"] == "unavailable"
+
+
+def test_generate_timeout_defaults_to_none(monkeypatch):
+    monkeypatch.delenv("OLLAMA_TIMEOUT", raising=False)
+    assert ollama_generate_timeout() is None
+    monkeypatch.setenv("OLLAMA_TIMEOUT", "none")
+    assert ollama_generate_timeout() is None
+    monkeypatch.setenv("OLLAMA_TIMEOUT", "180")
+    assert ollama_generate_timeout() == 180.0

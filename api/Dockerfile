@@ -18,6 +18,7 @@ ENV PYTHONPATH=/app
 ENV DATABASE_URL=postgresql+psycopg://research:research@db:5432/researchgraph
 ENV OLLAMA_BASE_URL=http://ollama:11434
 ENV OLLAMA_MODEL=qwen2.5:3b
+ENV OLLAMA_TIMEOUT=none
 
 EXPOSE 8000
 CMD ["uvicorn", "api.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
