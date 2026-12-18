@@ -32,6 +32,14 @@ def _metric_name(metric: str) -> str:
     return METRIC_WORDS.get(metric, metric.replace("_", " "))
 
 
+def _corpus_only(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [e for e in evidence if e.get("kind") != "web" and e.get("metric") is not None]
+
+
+def _web_only(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [e for e in evidence if e.get("kind") == "web"]
+
+
 def _group(evidence: list[dict[str, Any]]) -> dict[str, dict[str, list[dict[str, Any]]]]:
     grouped: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for e in evidence:
@@ -40,7 +48,6 @@ def _group(evidence: list[dict[str, Any]]) -> dict[str, dict[str, list[dict[str,
 
 
 def _describe_metric(topic: str, metric: str, items: list[dict[str, Any]]) -> tuple[str, bool]:
-    """Return (sentence, is_conflict)."""
     values = [float(i["value"]) for i in items]
     sources = [f"{i['source']} ({i['doc']})" for i in items]
     name = _metric_name(metric)
@@ -84,17 +91,17 @@ def _bottom_line(
     evidence: list[dict[str, Any]],
 ) -> str:
     if not evidence:
-        return "Bottom line: no usable evidence was recovered for this question."
+        return "Bottom line: no usable corpus evidence was recovered for this question."
 
     if conflict_topics:
         names = ", ".join(sorted(set(conflict_topics)))
         return (
             f"Bottom line: treat {names} estimates as uncertain until conflicting sources are reconciled. "
-            "Agreements above are usable; conflicts are highlighted, not averaged away."
+            "Agreements above are usable; conflicts are highlighted, not averaged away. "
+            "Web snippets are supporting context only, not a substitute for corpus metrics."
         )
 
     if len(topics) >= 2:
-        # Cheap comparison hint from capacity_factor / cost if present
         by = _group(evidence)
         hints = []
         for metric, label in (
@@ -117,10 +124,10 @@ def _bottom_line(
                     f"(${ordered[0][1]:g}/W) than {ordered[-1][0]} (${ordered[-1][1]:g}/W)"
                 )
         if hints:
-            return "Bottom line: " + "; ".join(hints) + ". All compared figures come from the corpus above."
-        return "Bottom line: multiple topics were researched and sources were consistent within tolerance."
+            return "Bottom line: " + "; ".join(hints) + ". Metric figures come from the corpus; web is context only."
+        return "Bottom line: multiple topics were researched and corpus sources were consistent within tolerance."
 
-    return "Bottom line: available sources are consistent within tolerance for this topic."
+    return "Bottom line: available corpus sources are consistent within tolerance for this topic."
 
 
 def build_answer(
@@ -129,43 +136,62 @@ def build_answer(
     unresolved: list[str],
     status: str,
 ) -> str:
-    """Return a multi-paragraph research answer grounded only in evidence."""
+    """Return a multi-paragraph research answer grounded in corpus + web context."""
     paragraphs: list[str] = []
+    corpus = _corpus_only(evidence)
+    web = _web_only(evidence)
 
-    if not evidence and unresolved:
-        lead = (
+    if not corpus and not web and unresolved:
+        paragraphs.append(
             f'I could not produce a grounded answer to "{question}". '
-            "Nothing usable was retrieved from the research corpus."
+            "Nothing usable was retrieved from the research corpus or the web."
         )
-        paragraphs.append(lead)
         paragraphs.append("Open issues: " + " ".join(unresolved))
         return "\n\n".join(paragraphs)
 
-    if not evidence:
+    if not corpus and not web:
         return (
             f'I could not produce a grounded answer to "{question}". '
             "No documents matched the planned searches."
         )
 
-    topics = sorted({e["topic"] for e in evidence})
-    paragraphs.append(
-        f'Here is what the corpus supports for "{question}". '
-        f"Covered topics: {', '.join(topics)}. "
-        "Figures below are taken from retrieved documents only - nothing is invented."
-    )
+    if corpus:
+        topics = sorted({e["topic"] for e in corpus})
+        paragraphs.append(
+            f'Here is what the corpus supports for "{question}". '
+            f"Covered topics: {', '.join(topics)}. "
+            "Metric figures below are taken from retrieved corpus documents only - nothing is invented."
+        )
+        grouped = _group(corpus)
+        conflict_topics: list[str] = []
+        for topic in topics:
+            topic_bits: list[str] = []
+            for metric in sorted(grouped[topic].keys()):
+                sentence, conflict = _describe_metric(topic, metric, grouped[topic][metric])
+                topic_bits.append(sentence)
+                if conflict:
+                    conflict_topics.append(topic)
+            paragraphs.append(" ".join(topic_bits))
+        paragraphs.append(_bottom_line(topics, conflict_topics, corpus))
+    else:
+        paragraphs.append(
+            f'No corpus metrics were recovered for "{question}". '
+            "External web context is shown below but cannot replace verified corpus figures."
+        )
 
-    grouped = _group(evidence)
-    conflict_topics: list[str] = []
-    for topic in topics:
-        topic_bits: list[str] = []
-        for metric in sorted(grouped[topic].keys()):
-            sentence, conflict = _describe_metric(topic, metric, grouped[topic][metric])
-            topic_bits.append(sentence)
-            if conflict:
-                conflict_topics.append(topic)
-        paragraphs.append(" ".join(topic_bits))
-
-    paragraphs.append(_bottom_line(topics, conflict_topics, evidence))
+    if web:
+        lines = []
+        for e in web[:6]:
+            title = e.get("title") or "Untitled"
+            url = e.get("url") or ""
+            snippet = (e.get("snippet") or "").strip()
+            bit = f"- {title}"
+            if url:
+                bit += f" ({url})"
+            if snippet:
+                bit += f": {snippet[:180]}"
+            lines.append(bit)
+        paragraphs.append("External context (web):\n" + "\n".join(lines))
 
     if unresolved:
         paragraphs.append("Still unresolved: " + " ".join(unresolved))

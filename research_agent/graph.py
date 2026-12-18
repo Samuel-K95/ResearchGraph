@@ -1,4 +1,4 @@
-"""ResearchGraph: stateful LangGraph agent with retries, replan, and bounds."""
+"""ResearchGraph: stateful LangGraph agent with retries, replan, decide, and bounds."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from research_agent.topics import KNOWN_TOPICS
 from research_agent.tools import default_tools
 
 MAX_RETRIES = 2
-MAX_STEPS = 20
+MAX_STEPS = 28
 
 
 class Task(TypedDict):
@@ -37,6 +37,8 @@ class AgentState(TypedDict):
     last_status: str
     status: str
     report: dict
+    next: str
+    decide_mode: str
 
 
 def planner(state: AgentState) -> dict:
@@ -51,24 +53,18 @@ def planner(state: AgentState) -> dict:
         tid = 0
         for topic in found:
             tasks.append(
-                {
-                    "id": tid,
-                    "type": "search",
-                    "topic": topic,
-                    "query": topic,
-                    "tried": [topic],
-                }
+                {"id": tid, "type": "search", "topic": topic, "query": topic, "tried": [topic]}
             )
             tid += 1
         for topic in found:
             tasks.append(
-                {
-                    "id": tid,
-                    "type": "verify",
-                    "topic": topic,
-                    "query": topic,
-                    "tried": [topic],
-                }
+                {"id": tid, "type": "verify", "topic": topic, "query": topic, "tried": [topic]}
+            )
+            tid += 1
+        for topic in found:
+            q = f"{topic} renewable energy"
+            tasks.append(
+                {"id": tid, "type": "web_search", "topic": topic, "query": q, "tried": [q]}
             )
             tid += 1
     out: dict[str, Any] = {
@@ -80,6 +76,8 @@ def planner(state: AgentState) -> dict:
         "status": "running",
         "report": {},
         "last_status": "",
+        "next": "",
+        "decide_mode": state.get("decide_mode") or "rule",
     }
     if unresolved:
         out["unresolved"] = unresolved
@@ -97,20 +95,81 @@ def make_executor(tools: dict[str, Callable]):
         try:
             if tool is None:
                 raise KeyError(f"unknown tool {task['type']}")
-            # verify_claims accepts topic as first arg; search/retrieve take a string
             res = tool(task["query"])
-        except Exception as exc:  # noqa: BLE001 — convert crashes to status error
-            res = {"status": "error", "error": str(exc), "results": [], "doc": None, "verdict": "error", "details": []}
+        except Exception as exc:  # noqa: BLE001
+            res = {
+                "status": "error",
+                "error": str(exc),
+                "results": [],
+                "doc": None,
+                "verdict": "error",
+                "details": [],
+            }
         status = res.get("status", "error")
         merged = {**state.get("results", {}), task["id"]: res}
         return {
             "results": merged,
             "last_status": status,
             "steps": state.get("steps", 0) + 1,
-            "history": [f"exec task={task['id']} type={task['type']} query={task['query']} status={status}"],
+            "history": [
+                f"exec task={task['id']} type={task['type']} query={task['query']} status={status}"
+            ],
         }
 
     return executor
+
+
+def rule_decide(state: AgentState) -> str:
+    if state.get("steps", 0) >= MAX_STEPS:
+        return "synthesize"
+    status = state.get("last_status")
+    if status == "ok":
+        return "advance"
+    if status == "error":
+        if state.get("retries", 0) < MAX_RETRIES:
+            return "retry"
+        return "unresolved"
+    if status == "empty":
+        tasks = state.get("tasks") or []
+        idx = state.get("current", 0)
+        if idx < len(tasks):
+            task = tasks[idx]
+            # Empty web enrichment is optional — continue without failing the run
+            if task["type"] == "web_search":
+                return "advance"
+            if task["type"] == "search":
+                aliases = ALIASES.get(task["topic"], [])
+                tried = task.get("tried") or []
+                if any(a not in tried for a in aliases):
+                    return "replan"
+        return "unresolved"
+    return "unresolved"
+
+
+def decide(state: AgentState) -> dict:
+    mode = state.get("decide_mode") or "rule"
+    action = None
+    source = "rule"
+    if mode == "ollama":
+        try:
+            from api.app.ollama_client import decide_with_ollama
+
+            action = decide_with_ollama(state)
+            if action:
+                source = "ollama"
+        except Exception:  # noqa: BLE001
+            action = None
+    if action not in {"advance", "retry", "replan", "unresolved", "synthesize"}:
+        action = rule_decide(state)
+        source = "rule"
+    return {
+        "next": action,
+        "history": [f"decide action={action} source={source}"],
+    }
+
+
+def route_after_decide(state: AgentState) -> str:
+    return state.get("next") or "unresolved"
 
 
 def advance(state: AgentState) -> dict:
@@ -128,11 +187,28 @@ def advance(state: AgentState) -> dict:
         for doc in res.get("results", []):
             evidence.append(
                 {
+                    "kind": "corpus",
                     "doc": doc["id"],
                     "topic": doc["topic"],
                     "metric": doc["metric"],
                     "value": doc["value"],
                     "source": doc["source"],
+                }
+            )
+        if evidence:
+            updates["evidence"] = evidence
+    if task["type"] == "web_search" and res.get("status") == "ok":
+        evidence = []
+        for hit in res.get("results", []):
+            evidence.append(
+                {
+                    "kind": "web",
+                    "doc": hit.get("id"),
+                    "topic": hit.get("topic") or task["topic"],
+                    "title": hit.get("title"),
+                    "url": hit.get("url"),
+                    "snippet": hit.get("snippet"),
+                    "source": hit.get("title") or "web",
                 }
             )
         if evidence:
@@ -197,9 +273,13 @@ def synthesize(state: AgentState) -> dict:
 
     findings_set: set[str] = set()
     for e in evidence:
-        findings_set.add(
-            f"{e['topic']} {e['metric']} = {e['value']} ({e['source']}, {e['doc']})"
-        )
+        if e.get("kind") == "web":
+            title = e.get("title") or "web"
+            findings_set.add(f"web {e.get('topic')}: {title} ({e.get('url')})")
+        elif e.get("metric") is not None:
+            findings_set.add(
+                f"{e['topic']} {e['metric']} = {e['value']} ({e['source']}, {e['doc']})"
+            )
     findings = sorted(findings_set)
 
     if steps >= MAX_STEPS and current < len(tasks):
@@ -232,28 +312,9 @@ def route_after_plan(state: AgentState) -> str:
     return "synthesize"
 
 
+# Back-compat alias for older imports
 def route_after_exec(state: AgentState) -> str:
-    if state.get("steps", 0) >= MAX_STEPS:
-        return "synthesize"
-    status = state.get("last_status")
-    if status == "ok":
-        return "advance"
-    if status == "error":
-        if state.get("retries", 0) < MAX_RETRIES:
-            return "retry"
-        return "unresolved"
-    if status == "empty":
-        tasks = state.get("tasks") or []
-        idx = state.get("current", 0)
-        if idx < len(tasks):
-            task = tasks[idx]
-            if task["type"] == "search":
-                aliases = ALIASES.get(task["topic"], [])
-                tried = task.get("tried") or []
-                if any(a not in tried for a in aliases):
-                    return "replan"
-        return "unresolved"
-    return "unresolved"
+    return rule_decide(state)
 
 
 def route_after_advance(state: AgentState) -> str:
@@ -273,6 +334,7 @@ def build_graph(
     g = StateGraph(AgentState)
     g.add_node("planner", planner)
     g.add_node("executor", make_executor(tools))
+    g.add_node("decide", decide)
     g.add_node("advance", advance)
     g.add_node("retry", retry)
     g.add_node("replan", replan)
@@ -281,9 +343,10 @@ def build_graph(
 
     g.add_edge(START, "planner")
     g.add_conditional_edges("planner", route_after_plan, {"executor": "executor", "synthesize": "synthesize"})
+    g.add_edge("executor", "decide")
     g.add_conditional_edges(
-        "executor",
-        route_after_exec,
+        "decide",
+        route_after_decide,
         {
             "advance": "advance",
             "retry": "retry",
@@ -314,22 +377,34 @@ def build_graph(
     return g.compile(**compile_kwargs)
 
 
-def run_agent(question: str, tools: dict[str, Callable] | None = None, config: dict | None = None) -> AgentState:
+def _blank_state(question: str, decide_mode: str = "rule") -> dict[str, Any]:
+    return {
+        "question": question,
+        "tasks": [],
+        "current": 0,
+        "results": {},
+        "evidence": [],
+        "history": [],
+        "unresolved": [],
+        "retries": 0,
+        "steps": 0,
+        "last_status": "",
+        "status": "running",
+        "report": {},
+        "next": "",
+        "decide_mode": decide_mode,
+    }
+
+
+def run_agent(
+    question: str,
+    tools: dict[str, Callable] | None = None,
+    config: dict | None = None,
+    decide_mode: str = "rule",
+) -> AgentState:
     app = build_graph(tools=tools)
     return app.invoke(
-        {
-            "question": question,
-            "tasks": [],
-            "current": 0,
-            "results": {},
-            "evidence": [],
-            "history": [],
-            "unresolved": [],
-            "retries": 0,
-            "steps": 0,
-            "last_status": "",
-            "status": "running",
-            "report": {},
-        },
-        config=config or {"configurable": {"thread_id": "default"}, "recursion_limit": 50},
+        _blank_state(question, decide_mode=decide_mode),
+        config=config
+        or {"configurable": {"thread_id": "default"}, "recursion_limit": 80},
     )

@@ -313,10 +313,38 @@ export default function HomePage() {
               </div>
             )}
 
+            {(report?.evidence || []).some((e) => e.kind === "web") ? (
+              <div className="block">
+                <h3>Web context</h3>
+                <ul>
+                  {(report?.evidence || [])
+                    .filter((e) => e.kind === "web")
+                    .map((e) => (
+                      <li key={`${e.doc}-${e.url}`}>
+                        <strong>{e.title || "Web result"}</strong>
+                        {e.url ? (
+                          <span className="muted">
+                            {" "}
+                            — <a href={String(e.url)} target="_blank" rel="noreferrer">{e.url}</a>
+                          </span>
+                        ) : null}
+                        {e.snippet ? <div className="muted">{e.snippet}</div> : null}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            ) : null}
+
             {evidenceGroups.length > 0 ? (
               <details className="block">
-                <summary>Evidence by topic ({report?.evidence?.length || 0} docs)</summary>
-                {evidenceGroups.map((g) => (
+                <summary>Corpus evidence ({report?.evidence?.filter((e) => e.kind !== "web").length || 0} docs)</summary>
+                {evidenceGroups
+                  .map((g) => ({
+                    ...g,
+                    items: g.items.filter((e) => e.kind !== "web"),
+                  }))
+                  .filter((g) => g.items.length > 0)
+                  .map((g) => (
                   <div key={g.topic} className="evidence-group">
                     <h4>{g.topic}</h4>
                     <ul>

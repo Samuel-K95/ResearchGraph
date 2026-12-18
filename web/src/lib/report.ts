@@ -1,11 +1,15 @@
 /** Helpers to present ResearchGraph reports in plain language. */
 
 export type EvidenceItem = {
+  kind?: string;
   doc?: string;
   topic?: string;
   metric?: string;
   value?: number;
   source?: string;
+  title?: string;
+  url?: string;
+  snippet?: string;
 };
 
 export type ReportLike = {
@@ -23,6 +27,7 @@ const METRIC_LABELS: Record<string, string> = {
 const NODE_LABELS: Record<string, string> = {
   planner: "Plan research tasks",
   executor: "Run a tool",
+  decide: "Choose next action",
   advance: "Save evidence / move on",
   retry: "Retry after an error",
   replan: "Try an alternate search term",
@@ -104,6 +109,7 @@ export function groupEvidence(evidence: EvidenceItem[] = []) {
 export function comparisonRows(evidence: EvidenceItem[] = []) {
   const map = new Map<string, { topic: string; metric: string; values: { value: number; source: string; doc: string }[] }>();
   for (const e of evidence) {
+    if (e.kind === "web") continue;
     if (e.topic == null || e.metric == null || e.value == null) continue;
     const key = `${e.topic}::${e.metric}`;
     const row = map.get(key) || { topic: e.topic, metric: e.metric, values: [] };

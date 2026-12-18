@@ -36,9 +36,10 @@ def test_plan_valid_json(monkeypatch):
     monkeypatch.setattr(httpx.Client, "post", fake_post)
     result = plan_with_ollama("Research solar")
     assert result is not None
-    assert len(result) == 2
+    assert len(result) == 3  # search + verify + auto web_search enrich
     assert result[0]["type"] == "search"
     assert result[0]["topic"] == "solar"
+    assert result[2]["type"] == "web_search"
 
 
 def test_plan_normalizes_solar_power_phrase(monkeypatch):
@@ -57,6 +58,7 @@ def test_plan_normalizes_solar_power_phrase(monkeypatch):
     assert result[0]["query"] == "solar"
     assert result[1]["topic"] == "wind"
     assert result[1]["query"] == "wind"
+    assert any(t["type"] == "web_search" for t in result)
 
 
 def test_plan_invalid_json_returns_none(monkeypatch):

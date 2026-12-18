@@ -24,6 +24,8 @@ def _initial(question: str) -> dict:
         "last_status": "",
         "status": "running",
         "report": {},
+        "next": "",
+        "decide_mode": "rule",
     }
 
 

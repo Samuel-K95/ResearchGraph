@@ -45,17 +45,23 @@ def _initial(question: str) -> dict:
         "last_status": "",
         "status": "running",
         "report": {},
+        "next": "",
+        "decide_mode": "rule",
     }
 
 
-def test_success_path_collects_all_evidence():
+def test_success_path_collects_all_evidence(monkeypatch):
+    monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     state = run_agent("Compare solar and wind power for a small town")
-    docs = {e["doc"] for e in state["evidence"]}
+    docs = {e["doc"] for e in state["evidence"] if e.get("kind") != "web"}
     assert docs == {"d1", "d2", "d3", "d4", "d5", "d6"}
-    assert state["steps"] == 4
+    # search x2 + verify x2 + web_search x2
+    assert state["steps"] == 6
+    assert any("decide" in h for h in state["history"])
 
 
-def test_wind_contradiction_reported_solar_not():
+def test_wind_contradiction_reported_solar_not(monkeypatch):
+    monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     state = run_agent("Compare solar and wind power for a small town")
     unresolved = " ".join(state["unresolved"])
     assert "wind" in unresolved.lower() or "Conflicting" in unresolved
@@ -64,7 +70,8 @@ def test_wind_contradiction_reported_solar_not():
     assert not any("solar capacity_factor" in u for u in state["unresolved"])
 
 
-def test_transient_error_retried_no_evidence_lost():
+def test_transient_error_retried_no_evidence_lost(monkeypatch):
+    monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     tools = _tools_with_search(flaky(1, error=True))
     state = run_agent("Compare solar and wind power for a small town", tools=tools)
     docs = {e["doc"] for e in state["evidence"]}
@@ -112,7 +119,8 @@ def test_step_limit(monkeypatch):
     assert state["report"]["status"] == "step_limit"
 
 
-def test_checkpoint_resume_matches_uninterrupted():
+def test_checkpoint_resume_matches_uninterrupted(monkeypatch):
+    monkeypatch.setattr("research_agent.tools._ddg_text", lambda query, max_results=3: [])
     question = "Compare solar and wind power for a small town"
     uninterrupted = run_agent(question)
 

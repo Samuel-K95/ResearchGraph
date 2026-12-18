@@ -1,6 +1,8 @@
 """Deterministic research tools with structured status results."""
 
-from typing import Callable, Literal, TypedDict
+from __future__ import annotations
+
+from typing import Any, Callable, Literal, TypedDict
 
 from research_agent.corpus import DOCS, Doc
 from research_agent.topics import normalize_topic
@@ -22,6 +24,20 @@ class VerifyResult(TypedDict):
     details: list[str]
 
 
+class WebHit(TypedDict):
+    id: str
+    title: str
+    url: str
+    snippet: str
+    topic: str
+
+
+class WebSearchResult(TypedDict):
+    status: Literal["ok", "empty", "error"]
+    results: list[WebHit]
+    error: str
+
+
 def search_docs(query: str) -> SearchResult:
     q = query.lower().strip()
     topic = normalize_topic(q)
@@ -33,7 +49,6 @@ def search_docs(query: str) -> SearchResult:
         or d["topic"].lower() in q
         or (topic is not None and d["topic"] == topic)
     ]
-    # de-dupe while preserving order
     seen: set[str] = set()
     unique: list[Doc] = []
     for d in hits:
@@ -79,9 +94,40 @@ def verify_claims(topic: str, tolerance_pct: float = 20.0) -> VerifyResult:
     return {"status": "ok", "verdict": "consistent", "details": []}
 
 
+def _ddg_text(query: str, max_results: int = 3) -> list[dict[str, Any]]:
+    """Isolated for monkeypatching in tests."""
+    from duckduckgo_search import DDGS
+
+    with DDGS() as ddgs:
+        return list(ddgs.text(query, max_results=max_results))
+
+
+def web_search(query: str) -> WebSearchResult:
+    topic = normalize_topic(query) or "general"
+    try:
+        raw = _ddg_text(query, max_results=3)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "results": [], "error": str(exc)}
+    hits: list[WebHit] = []
+    for i, row in enumerate(raw):
+        hits.append(
+            {
+                "id": f"web-{topic}-{i+1}",
+                "title": str(row.get("title") or "Untitled"),
+                "url": str(row.get("href") or row.get("link") or ""),
+                "snippet": str(row.get("body") or row.get("snippet") or ""),
+                "topic": topic,
+            }
+        )
+    if not hits:
+        return {"status": "empty", "results": [], "error": ""}
+    return {"status": "ok", "results": hits, "error": ""}
+
+
 def default_tools() -> dict[str, Callable]:
     return {
         "search": search_docs,
         "retrieve": retrieve_doc,
         "verify": verify_claims,
+        "web_search": web_search,
     }

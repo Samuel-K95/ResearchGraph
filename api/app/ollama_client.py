@@ -109,10 +109,64 @@ def plan_with_ollama(question: str) -> list[dict[str, Any]] | None:
                 )
             if not tasks:
                 return None
+            # Always enrich: append one web_search per unique topic
+            seen_topics: list[str] = []
+            for t in tasks:
+                if t["topic"] not in seen_topics:
+                    seen_topics.append(t["topic"])
+            next_id = len(tasks)
+            for topic in seen_topics:
+                q = f"{topic} renewable energy"
+                tasks.append(
+                    {
+                        "id": next_id,
+                        "type": "web_search",
+                        "topic": topic,
+                        "query": q,
+                        "tried": [q],
+                    }
+                )
+                next_id += 1
             elapsed = time.perf_counter() - started
             logger.info("ollama generate ok in %.2fs tasks=%d", elapsed, len(tasks))
             return tasks
     except Exception as exc:  # noqa: BLE001
         elapsed = time.perf_counter() - started
         logger.warning("ollama generate failed after %.2fs: %s", elapsed, exc)
+        return None
+
+
+def decide_with_ollama(state: dict[str, Any]) -> str | None:
+    """Ask Ollama for the next graph action. Returns None on failure."""
+    allowed = {"advance", "retry", "replan", "unresolved", "synthesize"}
+    base = ollama_base_url()
+    model = ollama_model()
+    timeout = ollama_generate_timeout()
+    tasks = state.get("tasks") or []
+    idx = state.get("current", 0)
+    task = tasks[idx] if idx < len(tasks) else {}
+    prompt = (
+        "You are a router for a research agent. Return ONLY JSON: "
+        '{"action":"advance|retry|replan|unresolved|synthesize"}. '
+        f"last_status={state.get('last_status')}, retries={state.get('retries')}, "
+        f"steps={state.get('steps')}, task_type={task.get('type')}, "
+        f"task_topic={task.get('topic')}, tried={task.get('tried')}. "
+        "Rules: ok -> advance; error with retries left -> retry; "
+        "empty search with unused alias -> replan; otherwise unresolved; "
+        "if steps too high -> synthesize."
+    )
+    try:
+        with httpx.Client(timeout=timeout if timeout is not None else 120.0) as client:
+            res = client.post(
+                f"{base}/api/generate",
+                json={"model": model, "prompt": prompt, "stream": False, "format": "json"},
+            )
+            res.raise_for_status()
+            data = json.loads(res.json().get("response", "{}"))
+            action = str(data.get("action") or "").strip().lower()
+            if action in allowed:
+                return action
+            return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ollama decide failed: %s", exc)
         return None
