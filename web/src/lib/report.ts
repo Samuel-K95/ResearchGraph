@@ -12,6 +12,8 @@ export type EvidenceItem = {
   snippet?: string;
 };
 
+export type AgentRoleInfo = { label?: string; job?: string };
+
 export type ReportLike = {
   findings?: string[];
   evidence?: EvidenceItem[];
@@ -19,6 +21,22 @@ export type ReportLike = {
   status?: string;
   mode?: string;
   answer?: string;
+  agents?: Record<string, AgentRoleInfo>;
+  policies?: {
+    max_steps?: number;
+    max_retries?: number;
+    description?: string;
+    ok_always_advances?: boolean;
+  };
+  shared_state?: {
+    evidence_count?: number;
+    unresolved_count?: number;
+    steps_used?: number;
+    steps_budget?: number;
+    retries_budget?: number;
+    tasks_total?: number;
+    tasks_index?: number;
+  };
 } | null;
 
 const METRIC_LABELS: Record<string, string> = {
@@ -36,6 +54,13 @@ const NODE_LABELS: Record<string, string> = {
   replan: "Try an alternate search term",
   unresolved: "Mark task unresolved",
   synthesize: "Build the final report",
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  orchestrator: "Orchestrator",
+  researcher: "Researcher",
+  critic: "Critic",
+  verifier: "Verifier",
 };
 
 export const DEMO_QUESTIONS = [
@@ -91,6 +116,22 @@ export function statusPlain(status?: string | null): { label: string; detail: st
 
 export function nodeLabel(node: string): string {
   return NODE_LABELS[node] || node;
+}
+
+export function roleLabel(role?: string | null): string {
+  if (!role) return "";
+  return ROLE_LABELS[role] || role;
+}
+
+/** Infer sub-agent from SSE payload when role is present. */
+export function roleFromEvent(node: string, payload?: Record<string, unknown> | null): string {
+  const direct = typeof payload?.role === "string" ? payload.role : "";
+  if (direct) return direct;
+  if (node === "executor") return "researcher";
+  if (["triage", "planner", "decide", "advance", "retry", "replan", "unresolved", "synthesize"].includes(node)) {
+    return "orchestrator";
+  }
+  return "";
 }
 
 export function metricLabel(metric: string): string {

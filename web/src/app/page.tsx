@@ -17,10 +17,12 @@ import {
   groupEvidence,
   metricLabel,
   nodeLabel,
+  roleFromEvent,
+  roleLabel,
   statusPlain,
 } from "@/lib/report";
 
-type TraceEvent = { node: string; seq: number };
+type TraceEvent = { node: string; seq: number; role?: string };
 
 export default function HomePage() {
   const [question, setQuestion] = useState<string>(DEMO_QUESTIONS[0].q);
@@ -66,7 +68,11 @@ export default function HomePage() {
       if (!line.startsWith("data:")) continue;
       const payload = JSON.parse(line.slice(5).trim());
       if (payload.node && payload.node !== "done") {
-        events.push({ node: payload.node, seq: payload.seq });
+        events.push({
+          node: payload.node,
+          seq: payload.seq,
+          role: roleFromEvent(payload.node, payload.payload || payload),
+        });
       }
     }
     setTrace(events);
@@ -388,6 +394,42 @@ export default function HomePage() {
               </details>
             ) : null}
 
+            {report?.agents || report?.shared_state || report?.policies ? (
+              <div className="block agent-panel">
+                <h3>Agent roles &amp; budgets</h3>
+                {report.agents ? (
+                  <ul className="role-list">
+                    {Object.entries(report.agents).map(([key, info]) => (
+                      <li key={key}>
+                        <span className={`role-pill ${key}`}>{info.label || key}</span>
+                        <span className="muted">{info.job}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {report.shared_state ? (
+                  <p className="budget-line">
+                    Shared state:{" "}
+                    <strong>{Number(report.shared_state.evidence_count || 0)}</strong> evidence ·{" "}
+                    <strong>{Number(report.shared_state.unresolved_count || 0)}</strong> unresolved · steps{" "}
+                    <strong>
+                      {Number(report.shared_state.steps_used || 0)}/
+                      {Number(report.shared_state.steps_budget || 0)}
+                    </strong>
+                    {report.policies?.max_retries != null ? (
+                      <>
+                        {" "}
+                        · retry budget <strong>{Number(report.policies.max_retries)}</strong>
+                      </>
+                    ) : null}
+                  </p>
+                ) : null}
+                {typeof report.policies?.description === "string" ? (
+                  <p className="muted policy-note">{report.policies.description}</p>
+                ) : null}
+              </div>
+            ) : null}
+
             <details className="block" open={showPath && trace.length > 0}>
               <summary>How the agent worked ({trace.length} steps · {run.steps} tool calls · planner: {run.planner})</summary>
               {trace.length === 0 ? (
@@ -397,6 +439,7 @@ export default function HomePage() {
                   {trace.map((ev) => (
                     <li key={`${ev.seq}-${ev.node}`}>
                       <span className="seq">{ev.seq}</span>
+                      {ev.role ? <span className={`role-pill ${ev.role}`}>{roleLabel(ev.role)}</span> : null}
                       <span>{nodeLabel(ev.node)}</span>
                       <code>{ev.node}</code>
                     </li>

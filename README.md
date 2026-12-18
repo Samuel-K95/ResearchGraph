@@ -25,6 +25,10 @@ Copy `.env.example` to `.env` only if you need to override defaults.
 
 ## Architecture
 
+See **[ARCHITECTURE.md](ARCHITECTURE.md)** for agent roles (Researcher / Critic / Verifier),
+shared state, hard budgets, decide safety rails, and the failure→retry→recover demo
+(`python demos/failure_recover.py`).
+
 ```mermaid
 flowchart LR
   subgraph compose [docker_compose]
@@ -38,35 +42,16 @@ flowchart LR
   api --> db
   api --> ollama
   api --> agent[research_agent]
-  agent --> tools[search_retrieve_verify]
-```
-
-Agent graph:
-
-```mermaid
-flowchart TD
-  START --> planner
-  planner -->|tasks| executor
-  planner -->|no_tasks| synthesize
-  executor -->|ok| advance
-  executor -->|error_retry| retry
-  executor -->|empty_alias| replan
-  executor -->|give_up| unresolved
-  executor -->|step_limit| synthesize
-  retry --> executor
-  replan --> executor
-  advance -->|more| executor
-  advance -->|done| synthesize
-  unresolved -->|more| executor
-  unresolved -->|done| synthesize
-  synthesize --> END
+  agent --> tools[search_web_critic_verify]
 ```
 
 ## State schema
 
-Shared `AgentState`: `question`, `tasks`, `current`, `results`, `evidence`, `history`, `unresolved`, `retries`, `steps`, `last_status`, `status`, `report`.
+Shared `AgentState` (see ARCHITECTURE.md): `question`, `tasks`, `current`, `results`,
+`evidence`, `history`, `unresolved`, `retries`, `steps`, `last_status`, `status`, `report`,
+`mode`, `intent`. Reports also include `agents`, `policies`, and `shared_state`.
 
-Bounds: `MAX_RETRIES = 2`, `MAX_STEPS = 20`.
+Bounds: `MAX_RETRIES = 2`, `MAX_STEPS = 28` (defined in `research_agent/roles.py`).
 
 ## Dev path (without Docker)
 

@@ -8,14 +8,22 @@ from typing import Annotated, Any, Callable, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from research_agent.corpus import ALIASES, DOCS
+from research_agent.roles import (
+    MAX_FETCH_PER_TOPIC,
+    MAX_RETRIES,
+    MAX_STEPS,
+    agents_card,
+    policies_snapshot,
+    role_for_tool,
+    shared_state_snapshot,
+)
 from research_agent.summarize import build_answer
 from research_agent.topics import energy_pack_topics, extract_topics, web_query_for
 from research_agent.tools import default_tools
 from research_agent.triage import triage_question
 
-MAX_RETRIES = 2
-MAX_STEPS = 28
-MAX_FETCH_PER_TOPIC = 2
+# Re-export budgets for older imports (tests, eval)
+__all__ = ["MAX_RETRIES", "MAX_STEPS", "MAX_FETCH_PER_TOPIC", "build_graph", "run_agent"]
 
 
 class Task(TypedDict):
@@ -63,7 +71,8 @@ def triage(state: AgentState) -> dict:
     out: dict[str, Any] = {
         "intent": intent,
         "mode": mode,
-        "history": [f"triage intent={intent} mode={mode} source={source}"],
+        "role": "orchestrator",
+        "history": [f"role=orchestrator triage intent={intent} mode={mode} source={source}"],
     }
     if intent in ("simple", "clarify"):
         answer = result.get("answer") or ""
@@ -122,7 +131,8 @@ def planner(state: AgentState) -> dict:
                     "mode": "research",
                     "intent": "research",
                     "decide_mode": "ollama",
-                    "history": ["planner=ollama"],
+                    "role": "orchestrator",
+                    "history": ["role=orchestrator planner=ollama"],
                 }
                 if not llm_tasks:
                     out["unresolved"] = ["No recognisable research topic in the question"]
@@ -199,7 +209,8 @@ def planner(state: AgentState) -> dict:
         "mode": "research",
         "intent": "research",
         "decide_mode": state.get("decide_mode") or "rule",
-        "history": ["planner=rule"],
+        "role": "orchestrator",
+        "history": ["role=orchestrator planner=rule"],
     }
     if unresolved:
         planned["unresolved"] = unresolved
@@ -258,12 +269,15 @@ def make_executor(tools: dict[str, Callable]):
             }
         status = res.get("status", "error")
         merged = {**state.get("results", {}), task["id"]: res}
+        role = role_for_tool(str(task["type"]))
         return {
             "results": merged,
             "last_status": status,
             "steps": state.get("steps", 0) + 1,
+            "role": role,
             "history": [
-                f"exec task={task['id']} type={task['type']} query={task['query']} status={status}"
+                f"role={role} exec task={task['id']} type={task['type']} "
+                f"query={task['query']} status={status}"
             ],
         }
 
@@ -357,7 +371,8 @@ def decide(state: AgentState) -> dict:
         source = "rule"
     return {
         "next": action,
-        "history": [f"decide action={action} source={source}"],
+        "role": "orchestrator",
+        "history": [f"role=orchestrator decide action={action} source={source}"],
     }
 
 
@@ -376,10 +391,13 @@ def advance(state: AgentState) -> dict:
     idx = state["current"]
     task = dict(tasks[idx])
     res = state.get("results", {}).get(task["id"], {})
+    role = role_for_tool(str(task.get("type") or ""))
     updates: dict[str, Any] = {
         "current": idx + 1,
         "retries": 0,
-        "history": [f"advance task={task['id']}"],
+        "role": "orchestrator",
+        "active_agent": role,
+        "history": [f"role=orchestrator advance task={task['id']} agent={role}"],
     }
     if task["type"] == "search" and res.get("status") == "ok":
         evidence = []
@@ -498,9 +516,16 @@ def advance(state: AgentState) -> dict:
 
 
 def retry(state: AgentState) -> dict:
+    task = state["tasks"][state["current"]]
+    role = role_for_tool(str(task.get("type") or ""))
+    n = state.get("retries", 0) + 1
     return {
-        "retries": state.get("retries", 0) + 1,
-        "history": [f"retry task={state['tasks'][state['current']]['id']} n={state.get('retries', 0) + 1}"],
+        "retries": n,
+        "role": "orchestrator",
+        "active_agent": role,
+        "history": [
+            f"role=orchestrator retry task={task['id']} agent={role} n={n}/{MAX_RETRIES}"
+        ],
     }
 
 
@@ -516,7 +541,10 @@ def replan(state: AgentState) -> dict:
             next_q = alias
             break
     if next_q is None:
-        return {"history": [f"replan skipped (no alias) task={task['id']}"]}
+        return {
+            "role": "orchestrator",
+            "history": [f"role=orchestrator replan skipped (no alias) task={task['id']}"],
+        }
     tried.append(next_q)
     task["query"] = next_q
     task["tried"] = tried
@@ -524,7 +552,8 @@ def replan(state: AgentState) -> dict:
     return {
         "tasks": tasks,
         "retries": 0,
-        "history": [f"replan task={task['id']} query={next_q}"],
+        "role": "orchestrator",
+        "history": [f"role=orchestrator replan task={task['id']} query={next_q}"],
     }
 
 
@@ -535,16 +564,18 @@ def mark_unresolved(state: AgentState) -> dict:
     status = state.get("last_status", "error")
     # Guard: never drop a successful result into "failed: ok"
     if status == "ok":
-        return {
-            **advance(state),
-            "history": [f"unresolved-guard advanced ok task={task['id']}"],
-        }
+        advanced = advance(state)
+        advanced["history"] = [
+            f"role=orchestrator unresolved-guard advanced ok task={task['id']}"
+        ]
+        return advanced
     note = f"Task {task['id']} ({task['type']} {task['topic']}) failed: {status}"
     return {
         "unresolved": [note],
         "current": idx + 1,
         "retries": 0,
-        "history": [f"unresolved task={task['id']}"],
+        "role": "orchestrator",
+        "history": [f"role=orchestrator unresolved task={task['id']}"],
     }
 
 
@@ -564,11 +595,18 @@ def synthesize(state: AgentState) -> dict:
     # Simple/clarify triage already filled report
     existing = state.get("report") or {}
     if state.get("intent") in ("simple", "clarify") and existing.get("answer"):
+        report = {
+            **existing,
+            "agents": agents_card(),
+            "policies": policies_snapshot(),
+            "shared_state": shared_state_snapshot(state),
+        }
         return {
             "status": "complete",
-            "report": existing,
+            "report": report,
             "mode": state.get("mode") or "simple",
-            "history": ["synthesize status=complete mode=simple"],
+            "role": "orchestrator",
+            "history": ["role=orchestrator synthesize status=complete mode=simple"],
         }
 
     evidence = _apply_corroboration(state, list(state.get("evidence") or []))
@@ -599,6 +637,7 @@ def synthesize(state: AgentState) -> dict:
     question = state.get("question", "")
     answer = build_answer(question, evidence, unresolved, status)
     mode = state.get("mode") or "research"
+    snap_state = {**state, "evidence": evidence, "unresolved": unresolved, "steps": steps}
     report = {
         "question": question,
         "answer": answer,
@@ -607,12 +646,16 @@ def synthesize(state: AgentState) -> dict:
         "unresolved": unresolved,
         "status": status,
         "mode": mode,
+        "agents": agents_card(),
+        "policies": policies_snapshot(),
+        "shared_state": shared_state_snapshot(snap_state),
     }
     return {
         "status": status,
         "report": report,
         "mode": mode,
-        "history": [f"synthesize status={status}"],
+        "role": "orchestrator",
+        "history": [f"role=orchestrator synthesize status={status}"],
     }
 
 

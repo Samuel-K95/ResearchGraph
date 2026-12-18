@@ -33,6 +33,9 @@ export type Run = {
     unresolved?: string[];
     status?: string;
     mode?: string;
+    agents?: Record<string, { label?: string; job?: string }>;
+    policies?: Record<string, unknown>;
+    shared_state?: Record<string, unknown>;
   } | null;
   unresolved?: string[] | null;
   steps: number;
