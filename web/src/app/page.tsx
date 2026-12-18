@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   Run,
   Health,
@@ -142,8 +143,8 @@ export default function HomePage() {
 
       <h1 className="brand">ResearchGraph</h1>
       <p className="lede">
-        Ask about <strong>solar</strong> or <strong>wind</strong>. The agent searches a fixed evidence
-        corpus, checks sources against each other, and shows conflicts instead of inventing an answer.
+        Simple questions are answered directly. Research questions use corpus grounding when relevant,
+        web enrichment, and critic/verifier checks — conflicts stay visible instead of invented answers.
       </p>
 
       <form className="ask shell" onSubmit={onSubmit}>
@@ -213,7 +214,14 @@ export default function HomePage() {
       <section className="report-panel shell">
         <div className="report-head">
           <h2 className="panel-title">Answer</h2>
-          {run ? <span className={`verdict ${verdict.tone}`}>{verdict.label}</span> : null}
+          <div className="report-badges">
+            {run?.report?.mode ? (
+              <span className={`mode-badge ${run.report.mode}`}>
+                {run.report.mode === "simple" ? "Answered directly" : "Researched with agents"}
+              </span>
+            ) : null}
+            {run ? <span className={`verdict ${verdict.tone}`}>{verdict.label}</span> : null}
+          </div>
         </div>
 
         {!run?.report && !busy ? (
@@ -237,9 +245,19 @@ export default function HomePage() {
             {run.report.answer ? (
               <div className="block narrative">
                 <h3>Research answer</h3>
-                {run.report.answer.split("\n\n").map((para) => (
-                  <p key={para.slice(0, 48)}>{para}</p>
-                ))}
+                <div className="markdown-body">
+                  <ReactMarkdown
+                    components={{
+                      a: ({ href, children }) => (
+                        <a href={href} target="_blank" rel="noreferrer">
+                          {children}
+                        </a>
+                      ),
+                    }}
+                  >
+                    {run.report.answer}
+                  </ReactMarkdown>
+                </div>
               </div>
             ) : null}
 

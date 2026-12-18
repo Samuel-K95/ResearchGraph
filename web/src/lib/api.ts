@@ -32,6 +32,7 @@ export type Run = {
     evidence?: EvidenceRow[];
     unresolved?: string[];
     status?: string;
+    mode?: string;
   } | null;
   unresolved?: string[] | null;
   steps: number;

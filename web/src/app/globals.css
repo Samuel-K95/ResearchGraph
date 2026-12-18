@@ -245,6 +245,34 @@ main {
   animation: rise 0.9s ease both;
 }
 
+.report-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.mode-badge {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+}
+
+.mode-badge.simple {
+  color: var(--accent-deep);
+  border-color: color-mix(in srgb, var(--accent-deep) 35%, var(--line));
+}
+
+.mode-badge.research {
+  color: var(--ink);
+  border-color: var(--line);
+}
+
 .report-head {
   display: flex;
   flex-wrap: wrap;
@@ -325,6 +353,50 @@ main {
 
 .narrative p:last-child {
   margin-bottom: 0;
+}
+
+.markdown-body {
+  max-width: 44rem;
+  line-height: 1.55;
+  font-size: 1.05rem;
+}
+
+.markdown-body h2 {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 1.2rem;
+  margin: 1.1rem 0 0.45rem;
+}
+
+.markdown-body h3 {
+  font-size: 1.02rem;
+  margin: 0.9rem 0 0.35rem;
+  text-transform: capitalize;
+}
+
+.markdown-body p {
+  margin: 0 0 0.75rem;
+}
+
+.markdown-body ul {
+  margin: 0 0 0.85rem;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.markdown-body li {
+  line-height: 1.45;
+}
+
+.markdown-body a {
+  color: var(--accent-deep);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+
+.markdown-body em {
+  color: var(--muted);
 }
 
 .block h4 {

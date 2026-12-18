@@ -17,6 +17,8 @@ export type ReportLike = {
   evidence?: EvidenceItem[];
   unresolved?: string[];
   status?: string;
+  mode?: string;
+  answer?: string;
 } | null;
 
 const METRIC_LABELS: Record<string, string> = {
@@ -25,6 +27,7 @@ const METRIC_LABELS: Record<string, string> = {
 };
 
 const NODE_LABELS: Record<string, string> = {
+  triage: "Decide simple vs research",
   planner: "Plan research tasks",
   executor: "Run a tool",
   decide: "Choose next action",
@@ -38,23 +41,23 @@ const NODE_LABELS: Record<string, string> = {
 export const DEMO_QUESTIONS = [
   {
     q: "Compare solar and wind power for a small town",
-    blurb: "Best demo — finds both topics and flags the wind conflict",
+    blurb: "Energy pack — corpus conflict on wind",
   },
   {
     q: "Research solar power",
-    blurb: "Solar only — sources agree within tolerance",
+    blurb: "Energy pack — solar sources agree",
   },
   {
-    q: "Research wind power",
-    blurb: "Wind only — capacity factors contradict",
+    q: "What are the latest battery storage costs?",
+    blurb: "Open-domain — web research + verify",
   },
   {
-    q: "Tell me about geothermal energy",
-    blurb: "Unknown topic — aliases fail, ends partial",
+    q: "What is a capacity factor?",
+    blurb: "Simple definition — no agent loop",
   },
   {
-    q: "hello there",
-    blurb: "No topic — terminates with zero tool steps",
+    q: "Hello!",
+    blurb: "Greeting — answered directly",
   },
 ] as const;
 
