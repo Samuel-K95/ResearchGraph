@@ -10,6 +10,18 @@ def test_search_docs_ok_solar():
     assert all(d["topic"] == "solar" or "photovoltaic" in d["text"].lower() for d in res["results"])
 
 
+def test_search_docs_phrase_solar_power():
+    res = search_docs("solar power")
+    assert res["status"] == "ok"
+    assert any(d["topic"] == "solar" for d in res["results"])
+
+
+def test_verify_claims_phrase_wind_power():
+    res = verify_claims("wind power", tolerance_pct=20.0)
+    assert res["status"] == "ok"
+    assert res["verdict"] == "contradiction"
+
+
 def test_search_docs_empty():
     res = search_docs("geothermal")
     assert res["status"] == "empty"

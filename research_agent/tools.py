@@ -3,6 +3,7 @@
 from typing import Callable, Literal, TypedDict
 
 from research_agent.corpus import DOCS, Doc
+from research_agent.topics import normalize_topic
 
 
 class SearchResult(TypedDict):
@@ -22,11 +23,27 @@ class VerifyResult(TypedDict):
 
 
 def search_docs(query: str) -> SearchResult:
-    q = query.lower()
-    hits = [d for d in DOCS if q in d["text"].lower() or q in d["topic"].lower()]
-    if not hits:
+    q = query.lower().strip()
+    topic = normalize_topic(q)
+    hits = [
+        d
+        for d in DOCS
+        if q in d["text"].lower()
+        or q in d["topic"].lower()
+        or d["topic"].lower() in q
+        or (topic is not None and d["topic"] == topic)
+    ]
+    # de-dupe while preserving order
+    seen: set[str] = set()
+    unique: list[Doc] = []
+    for d in hits:
+        if d["id"] in seen:
+            continue
+        seen.add(d["id"])
+        unique.append(d)
+    if not unique:
         return {"status": "empty", "results": []}
-    return {"status": "ok", "results": hits}
+    return {"status": "ok", "results": unique}
 
 
 def retrieve_doc(doc_id: str) -> RetrieveResult:
@@ -37,7 +54,8 @@ def retrieve_doc(doc_id: str) -> RetrieveResult:
 
 
 def verify_claims(topic: str, tolerance_pct: float = 20.0) -> VerifyResult:
-    topic_docs = [d for d in DOCS if d["topic"] == topic]
+    resolved = normalize_topic(topic) or topic.lower().strip()
+    topic_docs = [d for d in DOCS if d["topic"] == resolved]
     by_metric: dict[str, list[Doc]] = {}
     for d in topic_docs:
         by_metric.setdefault(d["metric"], []).append(d)
@@ -52,7 +70,7 @@ def verify_claims(topic: str, tolerance_pct: float = 20.0) -> VerifyResult:
         spread = (max(values) - min(values)) / max(values) * 100
         if spread > tolerance_pct:
             ids = [d["id"] for d in docs]
-            details.append(f"{topic} {metric}: {values} from {ids}")
+            details.append(f"{resolved} {metric}: {values} from {ids}")
 
     if not compared:
         return {"status": "empty", "verdict": "insufficient", "details": []}

@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from research_agent.topics import KNOWN_TOPICS, normalize_topic
+
 logger = logging.getLogger(__name__)
 
 
@@ -58,10 +60,13 @@ def plan_with_ollama(question: str) -> list[dict[str, Any]] | None:
     base = ollama_base_url()
     model = ollama_model()
     timeout = ollama_generate_timeout()
+    known = ", ".join(KNOWN_TOPICS)
     prompt = (
-        "Return ONLY JSON array of tasks for a research agent. "
-        'Each item: {"type":"search"|"verify","topic":"<topic>","query":"<query>"}. '
-        "Known topics: solar, wind, hydro, geothermal. "
+        "Return ONLY a JSON array of tasks for a research agent. "
+        'Each item must be {"type":"search"|"verify","topic":"<topic>","query":"<query>"}. '
+        f"topic and query MUST be exactly one of: {known}. "
+        "Do not use phrases like 'solar power' — use 'solar'. "
+        "For each topic found in the question, emit one search task then one verify task. "
         f"Question: {question}"
     )
     started = time.perf_counter()
@@ -86,19 +91,24 @@ def plan_with_ollama(question: str) -> list[dict[str, Any]] | None:
                 if not isinstance(item, dict):
                     return None
                 ttype = item.get("type")
-                topic = item.get("topic")
-                query = item.get("query") or topic
-                if ttype not in ("search", "verify") or not topic or not query:
+                raw_topic = str(item.get("topic") or "")
+                raw_query = str(item.get("query") or raw_topic)
+                topic = normalize_topic(raw_topic) or normalize_topic(raw_query)
+                if ttype not in ("search", "verify") or not topic:
                     return None
+                # Tools expect the canonical topic token as the query
+                query = topic
                 tasks.append(
                     {
                         "id": i,
                         "type": ttype,
-                        "topic": str(topic).lower(),
-                        "query": str(query),
-                        "tried": [str(query)],
+                        "topic": topic,
+                        "query": query,
+                        "tried": [query],
                     }
                 )
+            if not tasks:
+                return None
             elapsed = time.perf_counter() - started
             logger.info("ollama generate ok in %.2fs tasks=%d", elapsed, len(tasks))
             return tasks

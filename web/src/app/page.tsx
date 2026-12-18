@@ -133,6 +133,11 @@ export default function HomePage() {
           <span className="sep">·</span>
           Database: {health?.database === "ok" ? "connected" : "offline"}
         </p>
+        {health?.database !== "ok" ? (
+          <p className="error stack-hint">
+            API/database look offline. From the project folder run: docker compose up --build
+          </p>
+        ) : null}
       </header>
 
       <h1 className="brand">ResearchGraph</h1>

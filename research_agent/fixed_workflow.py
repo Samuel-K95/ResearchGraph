@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from research_agent.graph import KNOWN_TOPICS
+from research_agent.topics import KNOWN_TOPICS
 from research_agent.tools import default_tools
 
 

@@ -41,6 +41,24 @@ def test_plan_valid_json(monkeypatch):
     assert result[0]["topic"] == "solar"
 
 
+def test_plan_normalizes_solar_power_phrase(monkeypatch):
+    tasks = [
+        {"type": "search", "topic": "solar power", "query": "solar power"},
+        {"type": "verify", "topic": "wind energy", "query": "wind energy"},
+    ]
+
+    def fake_post(self, url, **kwargs):
+        return _FakeResponse({"response": json.dumps(tasks)})
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    result = plan_with_ollama("Compare solar and wind")
+    assert result is not None
+    assert result[0]["topic"] == "solar"
+    assert result[0]["query"] == "solar"
+    assert result[1]["topic"] == "wind"
+    assert result[1]["query"] == "wind"
+
+
 def test_plan_invalid_json_returns_none(monkeypatch):
     def fake_post(self, url, **kwargs):
         return _FakeResponse({"response": "not-json"})

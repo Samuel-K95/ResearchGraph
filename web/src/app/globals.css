@@ -187,6 +187,12 @@ main {
   color: var(--danger);
 }
 
+.stack-hint {
+  margin: 0.55rem 0 0;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
 .primary {
   border: 0;
   background: var(--accent);

@@ -9,11 +9,11 @@ from langgraph.graph import END, START, StateGraph
 
 from research_agent.corpus import ALIASES
 from research_agent.summarize import build_answer
+from research_agent.topics import KNOWN_TOPICS
 from research_agent.tools import default_tools
 
 MAX_RETRIES = 2
 MAX_STEPS = 20
-KNOWN_TOPICS = ["solar", "wind", "hydro", "geothermal"]
 
 
 class Task(TypedDict):
