@@ -60,7 +60,7 @@ def _describe_metric(topic: str, metric: str, items: list[dict[str, Any]]) -> tu
         return (
             f"For {topic}, sources disagree on {name}: "
             + "; ".join(parts)
-            + f" — about {spread:.0f}% spread, above the {TOLERANCE_PCT:g}% consistency tolerance. "
+            + f" - about {spread:.0f}% spread, above the {TOLERANCE_PCT:g}% consistency tolerance. "
             "This conflict is left open rather than picking a winner.",
             True,
         )
@@ -72,7 +72,7 @@ def _describe_metric(topic: str, metric: str, items: list[dict[str, Any]]) -> tu
             False,
         )
     return (
-        f"For {topic}, {name} is about {_fmt_value(metric, lo)}–{_fmt_value(metric, hi)} "
+        f"For {topic}, {name} is about {_fmt_value(metric, lo)}-{_fmt_value(metric, hi)} "
         f"({joined_sources}); sources agree within tolerance.",
         False,
     )
@@ -134,7 +134,7 @@ def build_answer(
 
     if not evidence and unresolved:
         lead = (
-            f"I could not produce a grounded answer to “{question}”. "
+            f'I could not produce a grounded answer to "{question}". '
             "Nothing usable was retrieved from the research corpus."
         )
         paragraphs.append(lead)
@@ -143,15 +143,15 @@ def build_answer(
 
     if not evidence:
         return (
-            f"I could not produce a grounded answer to “{question}”. "
+            f'I could not produce a grounded answer to "{question}". '
             "No documents matched the planned searches."
         )
 
     topics = sorted({e["topic"] for e in evidence})
     paragraphs.append(
-        f"Here is what the corpus supports for “{question}”. "
+        f'Here is what the corpus supports for "{question}". '
         f"Covered topics: {', '.join(topics)}. "
-        "Figures below are taken from retrieved documents only — nothing is invented."
+        "Figures below are taken from retrieved documents only - nothing is invented."
     )
 
     grouped = _group(evidence)
