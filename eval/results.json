@@ -1,0 +1,93 @@
+[
+  {
+    "name": "no_fault",
+    "agent_topics": [
+      "solar",
+      "wind"
+    ],
+    "fixed_topics": [
+      "solar",
+      "wind"
+    ],
+    "contradiction_flagged": true,
+    "agent_steps": 4,
+    "agent_terminated": true,
+    "agent_status": "partial",
+    "fixed_failed_topics": []
+  },
+  {
+    "name": "transient_error",
+    "agent_topics": [
+      "solar",
+      "wind"
+    ],
+    "fixed_topics": [
+      "wind"
+    ],
+    "contradiction_flagged": true,
+    "agent_steps": 5,
+    "agent_terminated": true,
+    "agent_status": "partial",
+    "fixed_failed_topics": [
+      "solar"
+    ]
+  },
+  {
+    "name": "persistent_error",
+    "agent_topics": [],
+    "fixed_topics": [],
+    "contradiction_flagged": true,
+    "agent_steps": 8,
+    "agent_terminated": true,
+    "agent_status": "partial",
+    "fixed_failed_topics": [
+      "solar",
+      "wind"
+    ]
+  },
+  {
+    "name": "empty_first_result",
+    "agent_topics": [
+      "solar",
+      "wind"
+    ],
+    "fixed_topics": [
+      "wind"
+    ],
+    "contradiction_flagged": true,
+    "agent_steps": 5,
+    "agent_terminated": true,
+    "agent_status": "partial",
+    "fixed_failed_topics": [
+      "solar"
+    ]
+  },
+  {
+    "name": "contradictory_evidence",
+    "agent_topics": [
+      "solar",
+      "wind"
+    ],
+    "fixed_topics": [
+      "solar",
+      "wind"
+    ],
+    "contradiction_flagged": true,
+    "agent_steps": 4,
+    "agent_terminated": true,
+    "agent_status": "partial",
+    "fixed_failed_topics": []
+  },
+  {
+    "name": "unknown_topic",
+    "agent_topics": [],
+    "fixed_topics": [],
+    "contradiction_flagged": false,
+    "agent_steps": 3,
+    "agent_terminated": true,
+    "agent_status": "partial",
+    "fixed_failed_topics": [
+      "geothermal"
+    ]
+  }
+]
